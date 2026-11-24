@@ -493,6 +493,8 @@ public sealed class PeopleRepository
         var ids = detectionIds.ToList();
         using var c = _db.Open();
         using var tx = c.BeginTransaction();
+        // The answer may come from a screen read a while ago: the person merged or deleted on another computer meanwhile.
+        if (PersonFacts.PersonUid(c, tx, personId) == null) return;
         PersonFacts.Say(c, tx, _db.Facts, ids, personId, PersonFacts.Yes);
         foreach (var id in ids)
         {
@@ -533,10 +535,12 @@ public sealed class PeopleRepository
         var ids = detectionIds.ToList();
         using var c = _db.Open();
         using var tx = c.BeginTransaction();
+        // As in Confirm; and a photo turned or analyzed again has new detections, the old ones on the screen are gone.
+        if (PersonFacts.PersonUid(c, tx, personId) == null) return;
         PersonFacts.Say(c, tx, _db.Facts, ids, personId, PersonFacts.No);
         foreach (var id in ids)
         {
-            c.Execute("INSERT OR IGNORE INTO rejection(detection_id, person_id) VALUES(@id, @personId)", new { id, personId }, tx);
+            c.Execute("INSERT OR IGNORE INTO rejection(detection_id, person_id) SELECT id, @personId FROM detection WHERE id=@id", new { id, personId }, tx);
             c.Execute("""
                 UPDATE detection SET person_id=CASE WHEN person_id=@personId THEN NULL ELSE person_id END,
                        assign_source=CASE WHEN person_id=@personId THEN NULL ELSE assign_source END,

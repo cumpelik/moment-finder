@@ -418,6 +418,39 @@ public class PeopleTests
     }
 
     /// <summary>
+    /// An answer about pictures read a while ago: the photo was turned (new detections) or the person was merged
+    /// on another computer meanwhile. The answer is lost for those, it does not fail.
+    /// </summary>
+    [Fact]
+    public async Task AnswerAboutPicturesThatAreGoneDoesNotFail()
+    {
+        using var lib = new TestLibrary();
+        lib.AddPhoto("a.jpg");
+        lib.AddPhoto("b.jpg");
+        await lib.ScanAsync(lib.AddSource());
+        var items = lib.Repo.Query(new MediaFilter()).ToDictionary(i => i.FileName, i => i.Id);
+        var media = items["a.jpg"];
+        var repo = new PeopleRepository(lib.Db);
+        var anna = repo.CreatePerson("Anna");
+        var ben = repo.CreatePerson("Ben");
+        var old = repo.ReplaceDetections(media, [Face(Emb(1)), Body(Emb(5))]);
+        // Analyzed later, so the ids of the old ones are not used again.
+        repo.ReplaceDetections(items["b.jpg"], [Face(Emb(2))]);
+        var now = repo.ReplaceDetections(media, [Face(Emb(1)), Body(Emb(5))]);
+
+        repo.Reject([old[0], now[1]], anna.Id);
+        repo.Confirm([old[1], now[0]], anna.Id);
+        var rows = repo.DetectionsOfMedia(media);
+        Assert.Equal(anna.Id, rows.Single(d => d.Id == now[0]).PersonId);
+        Assert.Null(rows.Single(d => d.Id == now[1]).PersonId);
+
+        repo.DeletePerson(ben.Id);
+        repo.Reject(now, ben.Id);
+        repo.Confirm(now, ben.Id);
+        Assert.Equal(anna.Id, repo.DetectionsOfMedia(media).Single(d => d.Id == now[0]).PersonId);
+    }
+
+    /// <summary>
     /// Choosing a name: the known people are offered the most likely first. By the face; without a face by the
     /// clothes of that day; who the user said it is not comes last.
     /// </summary>
