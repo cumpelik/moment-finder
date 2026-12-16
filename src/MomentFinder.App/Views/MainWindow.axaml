@@ -81,6 +81,7 @@
                 </Button>
                 <TextBlock Grid.Column="1" Classes="muted small" Text="{Binding IndexerText}" VerticalAlignment="Center" Margin="4,0,10,0" />
                 <ProgressBar Grid.Column="2" Width="160" Value="{Binding IndexerProgress}" IsVisible="{Binding IndexerBusy}"
+                             IsIndeterminate="{Binding !IndexerProgressKnown}"
                              VerticalAlignment="Center" />
                 <DockPanel Grid.Column="3" Margin="10,0">
                     <!-- What the user asked to be done in the cloud: always in sight while there is any -->

@@ -66,6 +66,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _indexerText = "";
     [ObservableProperty] private double _indexerProgress;
     [ObservableProperty] private bool _indexerBusy;
+    /// <summary>False while the work has no count to show (matching people, reading a folder): the bar moves anyway.</summary>
+    [ObservableProperty] private bool _indexerProgressKnown;
     [ObservableProperty] private bool _indexerPaused;
 
     [ObservableProperty] private string _modelText = "";
@@ -1423,6 +1425,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IndexerPaused = st.Paused;
         IndexerBusy = st.Phase != IndexerPhase.Idle;
         IndexerProgress = st.Total > 0 ? 100.0 * st.Done / st.Total : 0;
+        IndexerProgressKnown = st.Total > 0;
         var now = DateTime.UtcNow;
         if (st.Phase != _phase || st.Paused)
         {

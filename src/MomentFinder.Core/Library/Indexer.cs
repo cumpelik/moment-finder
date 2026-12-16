@@ -246,9 +246,7 @@ public sealed class Indexer : IDisposable
             _identityDirty = false;
             _identityWanted = false;
             _sinceIdentity = 0;
-            Report(new IndexerStatus(IndexerPhase.People, "Working out who is who", 0, 0, false));
-            await Task.Run(() => _identity.Recompute(), ct);
-            _lastIdentity = DateTime.UtcNow;
+            await MatchPeopleAsync(ct);
             return true;
         }
         if (Proxies360 && await Proxy360BatchAsync(ct)) return true;
@@ -549,10 +547,17 @@ public sealed class Indexer : IDisposable
             _sinceIdentity = 0;
             _identityDirty = false;
             _identityWanted = false;
-            await Task.Run(() => _identity.Recompute(), ct);
-            _lastIdentity = DateTime.UtcNow;
+            await MatchPeopleAsync(ct);
         }
         return true;
+    }
+
+    /// <summary>The whole library matched to the people the user named, with every step of it said (a big library takes a while).</summary>
+    private async Task MatchPeopleAsync(CancellationToken ct)
+    {
+        void Say(string step) => Report(new IndexerStatus(IndexerPhase.People, "Who is who: " + char.ToLowerInvariant(step[0]) + step[1..], 0, 0, false));
+        await Task.Run(() => _identity!.Recompute(Say), ct);
+        _lastIdentity = DateTime.UtcNow;
     }
 
     /// <summary>

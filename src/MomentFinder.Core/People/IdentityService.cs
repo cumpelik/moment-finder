@@ -139,10 +139,12 @@ public sealed class IdentityService
         });
     }
 
-    public Result Recompute()
+    /// <param name="say">What the matching is doing right now, said at every step (it takes long in a big library).</param>
+    public Result Recompute(Action<string>? say = null)
     {
         lock (_gate)
         {
+            say?.Invoke("Reading the faces and figures found in the pictures");
             var all = _repo.LoadAll();
             var rejections = _repo.Rejections();
             var before = all.ToDictionary(d => d.Id, Snapshot);
@@ -163,17 +165,22 @@ public sealed class IdentityService
 
             var relinked = Relink(all);
             if (relinked.Count > 0) _repo.SaveLinks(relinked);
-            MatchFaces(faces, FacesOfNamedFigures(faces, byId, rejections), rejections);
+            MatchFaces(faces, FacesOfNamedFigures(faces, byId, rejections), rejections, say);
+            say?.Invoke($"{faces.Count(f => f.PersonId != null):N0} of {faces.Count:N0} faces have a name: following them to their bodies and through the videos");
             LinkBodies(faces, byId);
             SpreadTracks(all);
+            say?.Invoke($"Recognizing people who turned away by their clothes on the same day ({bodies.Count:N0} figures)");
             MatchOutfits(bodies, faces, rejections);
             SpreadTracks(all);
+            say?.Invoke("Checking that nobody is in one picture twice");
             OncePerMoment(all);
             OncePerPicture(all);
+            say?.Invoke($"Grouping {faces.Count(f => f.PersonId == null):N0} faces without a name into people to ask you about");
             ClusterFaces(faces);
             ClusterFigures(bodies);
 
             var changed = all.Where(d => !d.Confirmed && Snapshot(d) != before[d.Id]).ToList();
+            say?.Invoke($"Saving {changed.Count:N0} changed names and guesses");
             _repo.SaveAssignments(changed);
             lock (_gained)
                 foreach (var d in changed.Where(d => d.PersonId != null))
@@ -409,7 +416,7 @@ public sealed class IdentityService
     }
 
     /// <param name="ofFigures">Faces named through their figure (FacesOfNamedFigures): they count like the confirmed ones.</param>
-    private void MatchFaces(List<DetectionRow> faces, HashSet<long> ofFigures, Dictionary<long, HashSet<long>> rejections)
+    private void MatchFaces(List<DetectionRow> faces, HashSet<long> ofFigures, Dictionary<long, HashSet<long>> rejections, Action<string>? say)
     {
         var protos = new Prototypes();
         var named = faces.Where(f => f.PersonId != null && (f.Confirmed || ofFigures.Contains(f.Id))).ToList();
@@ -418,6 +425,7 @@ public sealed class IdentityService
         // Kept for the answer that comes next (MatchDayOf): the named faces only, before the matching adds its own.
         _named = protos.Copy();
         if (protos.ByPerson.Count == 0) return;
+        say?.Invoke($"Comparing faces with the {named.Count:N0} faces of {protos.ByPerson.Count:N0} people you named, on the same day first");
         MatchSameDay(faces, named.Select(f => f.Id).ToHashSet(), protos, rejections);
 
         var open = faces.Where(f => !f.Confirmed && f.PersonId == null && f.Quality >= FaceMinQuality).ToList();
@@ -429,8 +437,12 @@ public sealed class IdentityService
         var closest = new float[open.Count][];
         // A few rounds: faces matched with high confidence join the prototypes, so years without a
         // confirmed face are bridged step by step (the 5 year old links to the 3 year old links to the baby).
+        var addedBefore = 0;
         for (var round = 0; round < 3; round++)
         {
+            say?.Invoke(round == 0
+                ? $"Comparing {open.Count:N0} faces without a name with the {protos.ByPerson.Count:N0} people you named"
+                : $"{addedBefore:N0} faces just recognized help find the same people in other years (round {round + 1} of 3)");
             var added = 0;
             var results = new (long Person, float Score, float Second)[open.Count];
             var counts = lists.Select(l => l.Count).ToArray();
@@ -517,6 +529,7 @@ public sealed class IdentityService
                 f.SuggestScore = null;
             }
             if (added == 0) break;
+            addedBefore = added;
         }
     }
 
