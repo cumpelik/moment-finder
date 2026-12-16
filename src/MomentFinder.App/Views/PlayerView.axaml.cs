@@ -242,7 +242,7 @@ public partial class PlayerView : UserControl
         if (!ReferenceEquals(VideoImage.Source, _vm?.VideoFrame))
         {
             VideoImage.Source = _vm?.VideoFrame;
-            if (_vm?.VideoFrame is { } frame) _vm.SetPictureSize(frame.PixelSize.Width, frame.PixelSize.Height);
+            if (_vm?.VideoFrame is { } frame) _vm.SetPictureSize(frame.PixelSize.Width * _vm.VideoPixelAspect, frame.PixelSize.Height);
         }
         VideoImage.InvalidateVisual();
         // The boxes follow the people frame by frame.

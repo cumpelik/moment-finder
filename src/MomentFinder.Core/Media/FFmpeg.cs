@@ -98,6 +98,9 @@ public static class FFmpeg
                         continue;
                     width = s.TryGetProperty("width", out var w) ? w.GetInt32() : null;
                     height = s.TryGetProperty("height", out var h) ? h.GetInt32() : null;
+                    // Stored narrower than shown (a camcorder's 1440 x 1080 is a 16:9 picture): the size it is seen in.
+                    if (width != null && PixelAspect(s) is { } sar)
+                        width = (int)Math.Round(width.Value * sar);
                     if (IsRotatedSideways(s) && width != null)
                         (width, height) = (height, width);
                     break;
@@ -113,6 +116,23 @@ public static class FFmpeg
             return null;
         }
     }
+
+    /// <summary>The shape of a pixel ("4:3": shown a third wider than stored); null for square ones or none given.</summary>
+    private static double? PixelAspect(JsonElement stream)
+    {
+        if (!stream.TryGetProperty("sample_aspect_ratio", out var sar) || sar.GetString()?.Split(':') is not [var n, var d])
+            return null;
+        return int.TryParse(n, CultureInfo.InvariantCulture, out var num) && int.TryParse(d, CultureInfo.InvariantCulture, out var den) &&
+               num > 0 && den > 0 && num != den
+            ? (double)num / den
+            : null;
+    }
+
+    /// <summary>
+    /// Square pixels first (scale=iw*sar): a camcorder's 1440 x 1080 is a 16:9 picture, and ffmpeg's own scale would
+    /// keep it 4:3 with everybody too slim. A video with square pixels passes unchanged.
+    /// </summary>
+    private const string SquarePixels = "scale=iw*sar:ih,setsar=1,";
 
     private static bool IsRotatedSideways(JsonElement stream)
     {
@@ -161,11 +181,23 @@ public static class FFmpeg
         Directory.CreateDirectory(Path.GetDirectoryName(outJpeg)!);
         var (code, _, _) = await RunAsync(ffmpeg,
         [
-            "-v", "error", "-y", "-ss", atSeconds.ToString("0.###", CultureInfo.InvariantCulture), "-i", file,
-            "-frames:v", "1", "-vf", $"scale={maxSize}:{maxSize}:force_original_aspect_ratio=decrease", "-q:v", "3", outJpeg,
+            "-v", "error", "-y", .. ReadOnward(file), "-ss", atSeconds.ToString("0.###", CultureInfo.InvariantCulture), "-i", file,
+            "-frames:v", "1", "-vf", $"{SquarePixels}scale={maxSize}:{maxSize}:force_original_aspect_ratio=decrease", "-q:v", "3", outJpeg,
         ], ct);
         return code == 0 && File.Exists(outJpeg);
     }
+
+    /// <summary>
+    /// A camcorder's MPEG-TS video read from the cloud gate: from its start on, without jumping. ffmpeg would look for
+    /// its length at the end and then search for the moment, about twenty reads at different places, each one a new
+    /// request to the storage (measured 6 to 37 s for a thumbnail, against 2 to 3 s read onward). Not for MP4: its
+    /// index may be at the end.
+    /// </summary>
+    private static string[] ReadOnward(string file) =>
+        file.StartsWith("http://", StringComparison.Ordinal) &&
+        Path.GetExtension(new Uri(file).AbsolutePath).ToLowerInvariant() is ".mts" or ".m2ts" or ".ts" or ".mpg" or ".mpeg" or ".vob"
+            ? ["-seekable", "0"]
+            : [];
 
     /// <summary>
     /// Frames every intervalSeconds, named 0001.jpg, 0002.jpg... Frame n is at (n-1) * intervalSeconds (round=up:
@@ -183,7 +215,7 @@ public static class FFmpeg
         await RunAsync(ffmpeg,
         [
             "-v", "error", "-y", .. (keyframesOnly ? new[] { "-skip_frame", "nokey" } : []), "-i", file,
-            "-vf", $"fps=fps={fps}:round=up,scale={maxSize}:{maxSize}:force_original_aspect_ratio=decrease{turned}",
+            "-vf", $"fps=fps={fps}:round=up,{SquarePixels}scale={maxSize}:{maxSize}:force_original_aspect_ratio=decrease{turned}",
             "-frames:v", maxFrames.ToString(CultureInfo.InvariantCulture), "-q:v", "3",
             Path.Combine(outDir, "%04d.jpg"),
         ], ct);

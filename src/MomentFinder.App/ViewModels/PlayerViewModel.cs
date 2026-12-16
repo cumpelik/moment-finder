@@ -278,6 +278,8 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     }
 
     public WriteableBitmap? VideoFrame => Is360 ? _view360?.Output : _video?.Frame;
+    /// <summary>How much wider a pixel of VideoFrame is shown than it is stored (see VideoPlayer.PixelAspect).</summary>
+    public double VideoPixelAspect => Is360 ? 1 : _video?.PixelAspect ?? 1;
 
     public int Count => _entries.Count;
     public PlaylistEntry Current => _entries[Index];

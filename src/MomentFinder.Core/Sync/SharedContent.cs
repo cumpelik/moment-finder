@@ -74,19 +74,23 @@ public sealed class SharedContent
         int Count(string field, string where) => c.ExecuteScalar<int>($"""
             SELECT COUNT(*) FROM media m
             WHERE m.missing=0 AND m.quick_hash IS NOT NULL AND {where}
-              AND EXISTS(SELECT 1 FROM fact f WHERE f.obj='c:'||m.quick_hash||'-'||m.size AND f.field=@field)
+              AND EXISTS(SELECT 1 FROM fact f WHERE f.obj='c:'||m.quick_hash||'-'||m.size AND f.field=@field AND f.value='1')
             """, new { field });
         var thumbs = Count("thumb", "m.thumb_state=0");
         var scene = Scene == null ? 0 : Count(SceneField, $"m.thumb_state IN (0,1) AND m.analysis_version<{Indexer.AnalysisVersion}");
         return Math.Max(0, Math.Max(thumbs, scene) - _failed.Count);
     }
 
+    /// <summary>
+    /// Only what is marked good ("1"): "0" says the copy in the cloud was made wrong (a camcorder video's thumbnail from
+    /// its squeezed picture) and is not taken; the first computer that makes it again gives it again.
+    /// </summary>
     private List<Item> Waiting(string field, string where)
     {
         using var c = _db.Open();
         return c.Query<Item>($"""
             SELECT m.id AS Id, m.quick_hash AS QuickHash, m.size AS Size FROM media m
-            JOIN fact f ON f.obj='c:'||m.quick_hash||'-'||m.size AND f.field=@field
+            JOIN fact f ON f.obj='c:'||m.quick_hash||'-'||m.size AND f.field=@field AND f.value='1'
             WHERE m.missing=0 AND m.quick_hash IS NOT NULL AND {where}
             LIMIT {Batch * 2}
             """, new { field }).Where(i => !_failed.Contains(i.Id)).Take(Batch).ToList();
@@ -194,7 +198,7 @@ public sealed class SharedContent
             WHERE m.missing=0 AND m.quick_hash IS NOT NULL AND {where}
               AND EXISTS(SELECT 1 FROM fact d WHERE d.obj='f:'||s.uid AND d.field='def')
               AND NOT EXISTS(SELECT 1 FROM fact d WHERE d.obj='f:'||s.uid AND d.field='deleted' AND d.value='1')
-              AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.obj='c:'||m.quick_hash||'-'||m.size AND f.field=@field)
+              AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.obj='c:'||m.quick_hash||'-'||m.size AND f.field=@field AND f.value='1')
             LIMIT {Batch}
             """, new { field }).ToList();
     }

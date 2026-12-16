@@ -33,6 +33,11 @@ public sealed class VideoPlayer : IDisposable
 
     private IntPtr _buffer;
     private int _width, _height;
+    /// <summary>The size libVLC offered before it was scaled down (coded: a few rows more than are seen, 1088 for 1080).</summary>
+    private int _offeredWidth, _offeredHeight;
+    /// <summary>The part of the buffer that is picture; known from the video's track once its first frame came.</summary>
+    private int _shownWidth, _shownHeight;
+    private bool _shapeKnown;
     private byte[] _latest = [];
     private bool _frameDirty;
     private bool _uiUpdatePosted;
@@ -40,6 +45,12 @@ public sealed class VideoPlayer : IDisposable
 
     /// <summary>The current frame; a new bitmap when the video size changes.</summary>
     public WriteableBitmap? Frame { get; private set; }
+
+    /// <summary>
+    /// How much wider than tall a pixel of Frame is meant to be shown: 1 mostly; 4/3 for a camcorder's 1440 x 1080
+    /// that is a 16:9 picture (libVLC hands the stored pixels, not the shape they are shown in).
+    /// </summary>
+    public double PixelAspect { get; private set; } = 1;
 
     /// <summary>On the UI thread, after Frame got new pixels (the Image has to be invalidated).</summary>
     public event Action? FrameUpdated;
@@ -269,6 +280,8 @@ public sealed class VideoPlayer : IDisposable
 
     private uint OnFormat(ref IntPtr opaque, IntPtr chroma, ref uint width, ref uint height, ref uint pitches, ref uint lines)
     {
+        var offeredWidth = (int)width;
+        var offeredHeight = (int)height;
         var scale = Math.Min(1.0, Math.Min((double)MaxWidth / width, (double)MaxHeight / height));
         width = (uint)Math.Max(2, Math.Round(width * scale));
         height = (uint)Math.Max(2, Math.Round(height * scale));
@@ -280,6 +293,11 @@ public sealed class VideoPlayer : IDisposable
             if (_buffer != IntPtr.Zero) Marshal.FreeHGlobal(_buffer);
             _width = (int)width;
             _height = (int)height;
+            _offeredWidth = offeredWidth;
+            _offeredHeight = offeredHeight;
+            _shownWidth = _width;
+            _shownHeight = _height;
+            _shapeKnown = false;
             _buffer = Marshal.AllocHGlobal(_width * _height * 4);
             _latest = new byte[_width * _height * 4];
         }
@@ -328,15 +346,16 @@ public sealed class VideoPlayer : IDisposable
                 RawFrame?.Invoke(_latest, _width, _height);
             else
             {
-            if (Frame == null || Frame.PixelSize.Width != _width || Frame.PixelSize.Height != _height)
-                Frame = new WriteableBitmap(new PixelSize(_width, _height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+            if (!_shapeKnown) ReadShape();
+            if (Frame == null || Frame.PixelSize.Width != _shownWidth || Frame.PixelSize.Height != _shownHeight)
+                Frame = new WriteableBitmap(new PixelSize(_shownWidth, _shownHeight), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
             using var fb = Frame.Lock();
             var rowBytes = _width * 4;
-            if (fb.RowBytes == rowBytes)
-                Marshal.Copy(_latest, 0, fb.Address, _latest.Length);
+            if (fb.RowBytes == rowBytes && _shownWidth == _width)
+                Marshal.Copy(_latest, 0, fb.Address, _shownWidth * _shownHeight * 4);
             else
-                for (var y = 0; y < _height; y++)
-                    Marshal.Copy(_latest, y * rowBytes, fb.Address + y * fb.RowBytes, rowBytes);
+                for (var y = 0; y < _shownHeight; y++)
+                    Marshal.Copy(_latest, y * rowBytes, fb.Address + y * fb.RowBytes, _shownWidth * 4);
             }
         }
         FrameUpdated?.Invoke();
@@ -353,6 +372,49 @@ public sealed class VideoPlayer : IDisposable
         {
             _pauseOnFrame = false;
             Run(() => _player.SetPause(true));
+        }
+    }
+
+    /// <summary>
+    /// The picture's real shape from the video's track (its size and the shape of its pixels), which libVLC knows
+    /// only once the first frame is decoded: the format it offers before that is the stored one. Under _frameLock.
+    /// </summary>
+    private void ReadShape()
+    {
+        MediaTrack[] tracks;
+        try
+        {
+            // A new reference to the media playing (the one in _media may be on its way out).
+            using var media = _player.Media;
+            tracks = media?.Tracks ?? [];
+        }
+        catch (Exception e) when (e is VLCException or ObjectDisposedException)
+        {
+            return;
+        }
+        foreach (var track in tracks)
+        {
+            if (track.TrackType != TrackType.Video) continue;
+            var video = track.Data.Video;
+            if (video.Width == 0 || video.Height == 0) continue;
+            // A phone video filmed upright: libVLC offers it turned, the track tells the stored size.
+            var turned = video.Orientation is VideoOrientation.LeftTop or VideoOrientation.LeftBottom
+                or VideoOrientation.RightTop or VideoOrientation.RightBottom;
+            var (width, height) = turned ? (video.Height, video.Width) : (video.Width, video.Height);
+            // The rows below the picture (a 1080 video is stored in 1088) stay out; the scale of a big video kept.
+            // Only a few rows or columns: anything else is not what this is about, the whole buffer is shown.
+            if (width <= _offeredWidth && width > _offeredWidth - 16 && height <= _offeredHeight && height > _offeredHeight - 16)
+            {
+                _shownWidth = Math.Clamp((int)Math.Round(_width * (double)width / _offeredWidth), 2, _width);
+                _shownHeight = Math.Clamp((int)Math.Round(_height * (double)height / _offeredHeight), 2, _height);
+            }
+            PixelAspect = video.SarNum > 0 && video.SarDen > 0
+                ? turned ? (double)video.SarDen / video.SarNum : (double)video.SarNum / video.SarDen
+                : 1;
+            _shapeKnown = true;
+            // A new bitmap, also when only the shape of the pixels changed: the view takes the size with a new one.
+            Frame = null;
+            return;
         }
     }
 

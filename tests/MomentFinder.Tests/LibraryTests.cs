@@ -133,6 +133,39 @@ public class LibraryTests
     }
 
     [Fact]
+    public async Task CamcorderVideoIsWideNotSlim()
+    {
+        Assert.SkipUnless(FFmpeg.IsAvailable, "ffmpeg is not installed");
+        using var lib = new TestLibrary();
+        // Stored 1440 x 1080 like AVCHD, shown 16:9: pixels a third wider than tall.
+        var video = Path.Combine(lib.MediaDir, "00083.mp4");
+        var psi = new System.Diagnostics.ProcessStartInfo("ffmpeg")
+        {
+            ArgumentList =
+            {
+                "-v", "error", "-f", "lavfi", "-i", "testsrc=size=1440x1080:rate=10:duration=2",
+                "-vf", "setsar=4/3", "-pix_fmt", "yuv420p", video,
+            },
+        };
+        await System.Diagnostics.Process.Start(psi)!.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var source = lib.AddSource();
+        await lib.ScanAsync(source);
+
+        var item = Assert.Single(lib.Repo.Query(new MediaFilter()));
+        Assert.Equal((1920, 1080), (item.Width, item.Height));
+
+        var thumb = lib.Paths.ThumbPath(item.Id);
+        Assert.True(await ImageCodec.CreateThumbnailAsync(item, item.FullPath, thumb, TestContext.Current.CancellationToken));
+        var info = new ImageMagick.MagickImageInfo(thumb);
+        Assert.InRange(info.Width / (double)info.Height, 1.7, 1.8);
+
+        var frames = await FFmpeg.ExtractFramesAsync(video, 1, 2, Path.Combine(lib.Root, "frames"), 256, TestContext.Current.CancellationToken);
+        Assert.NotEmpty(frames);
+        var frame = new ImageMagick.MagickImageInfo(frames[0]);
+        Assert.Equal((256u, 144u), (frame.Width, frame.Height));
+    }
+
+    [Fact]
     public void Iso6709Location()
     {
         Assert.Equal((50.0755, 14.4378), FFmpeg.ParseIso6709("+50.0755+014.4378+235.000/"));
