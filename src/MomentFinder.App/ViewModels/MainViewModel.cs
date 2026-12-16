@@ -44,6 +44,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<object> SidebarItems { get; } = [];
     /// <summary>The named people, under the rest in a list that scrolls by itself: there can be hundreds of them.</summary>
     public ObservableCollection<SidebarEntry> SidebarPeople { get; } = [];
+    /// <summary>The names have a line above them that parts them from Who is this and the review.</summary>
+    public bool HasSidebarPeople => SidebarPeople.Count > 0;
     private IEnumerable<SidebarEntry> SidebarEntries => SidebarItems.OfType<SidebarEntry>().Concat(SidebarPeople);
     public ObservableCollection<Bucket> Buckets { get; } = [];
     public bool HasBuckets => Buckets.Count > 0;
@@ -329,6 +331,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             foreach (var p in persons)
                 SidebarPeople.Add(new SidebarEntry(SidebarKind.Person, p.Id, p.Name, p.MediaCount.ToString("N0"), p.Name));
         }
+        OnPropertyChanged(nameof(HasSidebarPeople));
         // A clone that is done is a source of the same id (the folder here got a new one).
         var restored = selected == null ? null : SidebarEntries.FirstOrDefault(e => e.Kind == selected.Kind && e.Id == selected.Id)
             ?? (selected.Kind == SidebarKind.Clone ? SidebarItems.OfType<SidebarEntry>().FirstOrDefault(e => e.Kind == SidebarKind.Source && e.Id == selected.Id) : null);
@@ -1404,7 +1407,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ScopeReadingProgress = ScopeReadingKnown ? 100.0 * st.Done / st.Total : 0;
         var where = cloud ? source.Remote?[(source.Remote.IndexOf(':') + 1)..] : source.Root;
         ScopeBannerText =
-            reading && st.Total > 0 ? $"Reading this folder{(cloud ? " from the cloud" : "")}: {st.Done:N0} of {st.Total:N0} files. What is read shows below as it comes."
+            // A folder in the cloud shows all its files at once (known from the listing), a folder here as they are read.
+            reading && st.Total > 0 ? $"Reading this folder{(cloud ? " from the cloud" : "")}: {st.Done:N0} of {st.Total:N0} files. " +
+                                      (cloud ? "All of them are below already; their dates are made exact as they are read." : "What is read shows below as it comes.")
             : reading ? (cloud ? "Looking through the folder in the cloud (its folders inside too)..." : "Looking through the folder...")
             : waiting ? "This folder waits to be read: another one is read first."
             : away ? $"The folder {source.Root} is not on this computer now."

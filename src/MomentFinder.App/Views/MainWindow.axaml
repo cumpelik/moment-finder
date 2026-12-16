@@ -138,7 +138,7 @@
                                     <MenuItem Header="{Binding RemoveText}" Click="OnRemoveEntry" IsVisible="{Binding CanRemove}" />
                                 </ContextMenu>
                             </Grid.ContextMenu>
-                            <mi:MaterialIcon Kind="{Binding Icon}" Margin="0,0,8,0" />
+                            <mi:MaterialIcon Kind="{Binding Icon}" Margin="0,0,8,0" Classes.task="{Binding IsTask}" />
                             <DockPanel Grid.Column="1">
                                 <mi:MaterialIcon DockPanel.Dock="Right" Kind="LockOutline" Width="13" Height="13" Margin="4,0,0,0" Opacity="0.6"
                                                  IsVisible="{Binding IsLocked}" ToolTip.Tip="Read-only: right click to turn it off (with the password)" />
@@ -147,7 +147,10 @@
                                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </DockPanel>
                             <TextBlock Grid.Column="2" Classes="muted small" Text="{Binding Count}" VerticalAlignment="Center" Margin="6,0,0,0"
-                                       IsVisible="{Binding HasCount}" />
+                                       IsVisible="{Binding HasPlainCount}" />
+                            <Border Grid.Column="2" Classes="countbadge" Margin="6,0,0,0" IsVisible="{Binding HasBadge}">
+                                <TextBlock Classes="small" Text="{Binding Count}" />
+                            </Border>
                             <TextBlock Grid.Column="2" Classes="muted small" Text="{Binding Progress.Text}" VerticalAlignment="Center"
                                        Margin="6,0,0,0" IsVisible="{Binding HasProgress}" />
                             <Button Grid.Column="3" Classes="icon sourcecloud" Click="OnSourceCloud" IsVisible="{Binding HasCloudButton}"
@@ -167,8 +170,13 @@
                 </Grid>
                 <ListBox x:Name="Sidebar" Grid.Row="1" Classes="sidebar" ItemsSource="{Binding SidebarItems}"
                          SelectionChanged="OnSidebarSelectionChanged" Margin="0,2,0,0" />
-                <ListBox x:Name="SidebarPeople" Grid.Row="2" Classes="sidebar" ItemsSource="{Binding SidebarPeople}"
-                         SelectionChanged="OnSidebarSelectionChanged" Margin="0,0,0,8" />
+                <!-- A line parts the names from Who is this and the review above them, so those two are not lost among the people -->
+                <DockPanel Grid.Row="2">
+                    <Border DockPanel.Dock="Top" Height="1" Margin="14,6,14,4" Background="{DynamicResource AppBorderBrush}"
+                            IsVisible="{Binding HasSidebarPeople}" />
+                    <ListBox x:Name="SidebarPeople" Classes="sidebar" ItemsSource="{Binding SidebarPeople}"
+                             SelectionChanged="OnSidebarSelectionChanged" Margin="0,0,0,8" />
+                </DockPanel>
             </Grid>
         </Border>
 
