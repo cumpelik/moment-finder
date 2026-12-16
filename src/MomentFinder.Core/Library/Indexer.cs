@@ -114,6 +114,11 @@ public sealed class Indexer : IDisposable
     /// <summary>The source being scanned now (its window and its place in the library show how far).</summary>
     public long? ScanningSourceId { get; private set; }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, string> _scanFailed = new();
+
+    /// <summary>Why the last scan of a source could not read it (the cloud did not answer); null once it was read.</summary>
+    public string? ScanFailure(long sourceId) => _scanFailed.TryGetValue(sourceId, out var reason) ? reason : null;
+
     public void RequestScan()
     {
         _scanRequested = true;
@@ -370,6 +375,7 @@ public sealed class Indexer : IDisposable
             try
             {
                 await _scanner.ScanAsync(source, progress, ct);
+                _scanFailed.TryRemove(source.Id, out _);
                 // A folder that lives in the cloud: the other computers learn what was found in it.
                 if (source.Kind == SourceKinds.Cloud) MomentFinder.Sync.Catalog.Publish(_repo.Db, source.Id);
             }
@@ -380,6 +386,7 @@ public sealed class Indexer : IDisposable
             catch (Exception e) when (e is Cloud.RcloneException or IOException)
             {
                 // One folder the cloud did not answer for: the others are read anyway, this one at the next scan.
+                _scanFailed[source.Id] = e.Message.Split('\n')[0].Trim();
                 Report(new IndexerStatus(IndexerPhase.Scanning, $"{source.Name} could not be read now ({e.Message}); it is tried again later", 0, 0, false));
             }
             finally

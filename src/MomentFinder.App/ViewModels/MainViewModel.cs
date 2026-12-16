@@ -1400,11 +1400,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // A folder read before is only checked for new files, which takes seconds: the status bar says it. Here only
         // the first reading, and new files being read.
         var reading = scanned && (source.LastScanAt == null || st.Total > 0);
-        var waiting = !scanned && source.LastScanAt == null && !away;
+        // Another computer's backup is never read here: what is in it comes from that computer.
+        var fromOthers = source.ReadOnly && MomentFinder.Sync.Catalog.KnownFromOthers(_host.Db, source);
+        var waiting = !scanned && source.LastScanAt == null && !away && !fromOthers;
+        var failed = waiting ? _host.Indexer.ScanFailure(source.Id) : null;
+        var paused = waiting && _host.Indexer.Paused;
+        var first = waiting && _host.Indexer.ScanningSourceId is { } other ? _sources.FirstOrDefault(s => s.Id == other) : null;
         var empty = !scanned && !waiting && Tiles.Count == 0 && !IsDateFiltered &&
                     string.IsNullOrWhiteSpace(QueryParser.Parse(SearchText, _host.Search.People).Text);
         ScopeBanner = reading || waiting || empty;
-        ScopeBusy = reading || waiting;
+        ScopeBusy = reading || waiting && failed == null && !paused;
         ScopeReadingKnown = reading && st.Total > 0;
         ScopeReadingProgress = ScopeReadingKnown ? 100.0 * st.Done / st.Total : 0;
         var where = cloud ? source.Remote?[(source.Remote.IndexOf(':') + 1)..] : source.Root;
@@ -1413,7 +1418,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             reading && st.Total > 0 ? $"Reading this folder{(cloud ? " from the cloud" : "")}: {st.Done:N0} of {st.Total:N0} files. " +
                                       (cloud ? "All of them are below already; their dates are made exact as they are read." : "What is read shows below as it comes.")
             : reading ? (cloud ? "Looking through the folder in the cloud (its folders inside too)..." : "Looking through the folder...")
-            : waiting ? "This folder waits to be read: another one is read first."
+            : failed != null ? $"{(cloud ? "The cloud did not let this folder be read now" : "This folder could not be read now")} ({failed}). It is tried again later."
+            : paused ? "This folder is read when the work goes on: it is paused (the button at the bottom left)."
+            : first != null ? $"This folder is read next: \"{first.Name}\" is being read first."
+            : waiting && st.Phase != IndexerPhase.Idle ? $"This folder is read next, after this: {st.Message.TrimEnd('.', ' ')}."
+            : waiting ? "This folder is read at the next look for new photos and videos."
+            : fromOthers ? $"What is in this folder comes from {source.HomeName ?? "the computer it belongs to"}: its files show here once that computer has backed them up."
             : away ? $"The folder {source.Root} is not on this computer now."
             : $"No photos or videos found in {where} (its folders inside too). If it is not the right folder, remove it and add the right one" +
               (source.Protected ? " (turn read-only off first)." : ".");
