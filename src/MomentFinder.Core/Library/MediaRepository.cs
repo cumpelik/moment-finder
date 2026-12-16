@@ -29,9 +29,11 @@ public sealed record ScannedFile(
     string RelPath, MediaKind Kind, long Size, long Mtime, string? QuickHash, long TakenAt,
     int? Width, int? Height, long? DurationMs, double? Lat, double? Lon, string? Camera, bool? TakenFromFile = null);
 
-public sealed record KnownFile(long Id, string RelPath, long Size, long Mtime, long Missing)
+public sealed record KnownFile(long Id, string RelPath, long Size, long Mtime, long Missing, long Listed)
 {
     public bool IsMissing => Missing != 0;
+    /// <summary>Known only from the cloud's listing: not read yet.</summary>
+    public bool IsListed => Listed != 0;
 }
 
 public sealed class MediaRepository
@@ -119,12 +121,46 @@ public sealed class MediaRepository
     public Dictionary<string, KnownFile> KnownFiles(long sourceId)
     {
         using var c = _db.Open();
-        return c.Query<KnownFile>("SELECT id, rel_path, size, mtime, missing FROM media WHERE source_id=@sourceId",
+        return c.Query<KnownFile>("SELECT id, rel_path, size, mtime, missing, listed FROM media WHERE source_id=@sourceId",
                 new { sourceId })
             .ToDictionary(f => f.RelPath, StringComparer.Ordinal);
     }
 
-    /// <summary>Inserts new files and updates changed ones; a changed file gets a new thumbnail and a new analysis.</summary>
+    /// <summary>
+    /// Files of a folder in the cloud known only from its listing: in the library at once (the folders, the names,
+    /// the date their path says), read later. A place that has a row already keeps it.
+    /// </summary>
+    public void AddListed(long sourceId, IReadOnlyCollection<ScannedFile> files)
+    {
+        if (files.Count == 0) return;
+        using var c = _db.Open();
+        using var tx = c.BeginTransaction();
+        foreach (var f in files)
+        {
+            c.Execute("""
+                INSERT INTO media(source_id, rel_path, kind, size, mtime, taken_at, taken_from_file, listed)
+                VALUES(@sourceId, @RelPath, @Kind, @Size, @Mtime, @TakenAt, @TakenFromFile, 1)
+                ON CONFLICT(source_id, rel_path) DO NOTHING
+                """, new { sourceId, f.RelPath, Kind = (int)f.Kind, f.Size, f.Mtime, f.TakenAt, f.TakenFromFile }, tx);
+        }
+        tx.Commit();
+    }
+
+    /// <summary>Rows only listed, never read (their files are gone from the cloud, or another row takes their place).</summary>
+    public void DeleteListed(long sourceId, IEnumerable<string> relPaths)
+    {
+        using var c = _db.Open();
+        using var tx = c.BeginTransaction();
+        foreach (var relPath in relPaths)
+            c.Execute("DELETE FROM media WHERE source_id=@sourceId AND rel_path=@relPath AND listed=1", new { sourceId, relPath }, tx);
+        tx.Commit();
+    }
+
+    /// <summary>
+    /// Inserts new files and updates changed ones; a changed file gets a new thumbnail and a new analysis. A photo
+    /// that was only listed keeps the thumbnail the grid made for it meanwhile (the same file); a video gets its
+    /// usual frame, now that its length is known.
+    /// </summary>
     public void Upsert(long sourceId, IReadOnlyCollection<ScannedFile> files)
     {
         if (files.Count == 0) return;
@@ -141,12 +177,14 @@ public sealed class MediaRepository
                     kind=excluded.kind, size=excluded.size, mtime=excluded.mtime, quick_hash=excluded.quick_hash,
                     taken_at=excluded.taken_at, width=excluded.width, height=excluded.height,
                     duration_ms=excluded.duration_ms, lat=excluded.lat, lon=excluded.lon, camera=excluded.camera,
-                    taken_from_file=excluded.taken_from_file, thumb_state=0, analysis_version=0, missing=0
+                    taken_from_file=excluded.taken_from_file,
+                    thumb_state=CASE WHEN listed=1 AND size=excluded.size AND excluded.kind=@photo THEN thumb_state ELSE 0 END,
+                    analysis_version=0, missing=0, listed=0
                 """,
                 new
                 {
                     sourceId, f.RelPath, Kind = (int)f.Kind, f.Size, f.Mtime, f.QuickHash, f.TakenAt, f.Width, f.Height,
-                    f.DurationMs, f.Lat, f.Lon, f.Camera, f.TakenFromFile,
+                    f.DurationMs, f.Lat, f.Lon, f.Camera, f.TakenFromFile, photo = (int)MediaKind.Photo,
                 }, tx);
         }
         tx.Commit();
@@ -405,7 +443,7 @@ public sealed class MediaRepository
         using var c = _db.Open();
         return c.Query<MediaRow>(
                 $"SELECT {MediaColumns}, s.root AS SourceRoot, s.remote AS SourceRemote FROM media m JOIN source s ON s.id=m.source_id " +
-                "WHERE m.thumb_state=0 AND m.missing=0 AND s.enabled=1 ORDER BY m.taken_at DESC LIMIT @limit", new { limit })
+                "WHERE m.thumb_state=0 AND m.missing=0 AND m.listed=0 AND s.enabled=1 ORDER BY m.taken_at DESC LIMIT @limit", new { limit })
             .Select(r => r.ToItem()).ToList();
     }
 
@@ -421,7 +459,7 @@ public sealed class MediaRepository
         using var c = _db.Open();
         return c.Query<MediaRow>(
                 $"SELECT {MediaColumns}, s.root AS SourceRoot, s.remote AS SourceRemote FROM media m JOIN source s ON s.id=m.source_id " +
-                "WHERE m.analysis_version<@version AND m.thumb_state=1 AND m.missing=0 AND s.enabled=1 " +
+                "WHERE m.analysis_version<@version AND m.thumb_state=1 AND m.missing=0 AND m.listed=0 AND s.enabled=1 " +
                 "ORDER BY m.taken_at DESC LIMIT @limit", new { version, limit })
             .Select(r => r.ToItem()).ToList();
     }
@@ -431,7 +469,7 @@ public sealed class MediaRepository
         using var c = _db.Open();
         return c.Query<MediaRow>(
                 $"SELECT {MediaColumns}, s.root AS SourceRoot, s.remote AS SourceRemote FROM media m JOIN source s ON s.id=m.source_id " +
-                "WHERE m.people_version<@version AND m.thumb_state=1 AND m.missing=0 AND s.enabled=1 " +
+                "WHERE m.people_version<@version AND m.thumb_state=1 AND m.missing=0 AND m.listed=0 AND s.enabled=1 " +
                 // What the user just turned comes first: they are looking at it.
                 "ORDER BY m.rotation<>0 DESC, m.taken_at DESC LIMIT @limit", new { version, limit })
             .Select(r => r.ToItem()).ToList();

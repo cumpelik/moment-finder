@@ -62,7 +62,11 @@ public sealed class Indexer : IDisposable
     {
         _paths = paths;
         _repo = repo;
-        _scanner = new LibraryScanner(repo, rclone) { BatchRead = source => MomentFinder.Sync.Catalog.Publish(repo.Db, source.Id) };
+        _scanner = new LibraryScanner(repo, rclone)
+        {
+            BatchRead = source => MomentFinder.Sync.Catalog.Publish(repo.Db, source.Id),
+            VideoStream = (item, ct) => this.VideoStream?.Invoke(item, ct) ?? Task.FromResult<string?>(null),
+        };
         _twins = new AnalysisTwin(paths, repo.Db);
     }
 

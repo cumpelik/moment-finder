@@ -89,6 +89,56 @@ public static class MediaProbe
             TakenFromFile: taken is not { Year: > 1971 });
     }
 
+    /// <summary>
+    /// A video of a folder in the cloud read from where it is (url: a place that answers parts of it, see
+    /// Cloud.CloudStreams): its start and end for the quick hash, what ffprobe needs for the rest. A video is not
+    /// downloaded for it (a second or two against minutes). modified: the listing's time of the file. Null when it
+    /// could not be read this way.
+    /// </summary>
+    public static async Task<ScannedFile?> ProbeVideoAtAsync(string url, string relPath, long size, DateTimeOffset modified, CancellationToken ct)
+    {
+        if (await QuickHashAtAsync(url, size, ct) is not { } hash) return null;
+        if (await FFmpeg.ProbeAsync(url, ct) is not { } probe) return null;
+        var dated = probe.CreationTime is { } created && created.Year > 1971 ? created : (DateTime?)null;
+        var fallbackTaken = ToTakenAt(modified.LocalDateTime);
+        return new ScannedFile(relPath, MediaKind.Video, size, modified.ToUnixTimeMilliseconds(), hash,
+            dated is { } d ? ToTakenAt(d) : PathDate.TakenAt(relPath, fallbackTaken) ?? fallbackTaken,
+            probe.Width, probe.Height, probe.DurationMs, probe.Lat, probe.Lon, probe.Camera, TakenFromFile: dated == null);
+    }
+
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
+
+    private static async Task<string?> QuickHashAtAsync(string url, long length, CancellationToken ct)
+    {
+        try
+        {
+            var head = await RangeAsync(url, 0, Math.Min(QuickChunk, length), ct);
+            var tail = length > 2 * QuickChunk ? await RangeAsync(url, length - QuickChunk, QuickChunk, ct) : [];
+            return head.Length == Math.Min(QuickChunk, length) && (length <= 2 * QuickChunk || tail.Length == QuickChunk)
+                ? QuickHash(length, head, tail)
+                : null;
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Timed out.
+            return null;
+        }
+    }
+
+    private static async Task<byte[]> RangeAsync(string url, long from, long count, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(from, from + count - 1);
+        using var response = await Http.SendAsync(request, ct);
+        // A whole file instead of the part asked for would be read whole: not this way then.
+        if (response.StatusCode != System.Net.HttpStatusCode.PartialContent) return [];
+        return await response.Content.ReadAsByteArrayAsync(ct);
+    }
+
     public static long ToTakenAt(DateTime wallClock) =>
         (long)(DateTime.SpecifyKind(wallClock, DateTimeKind.Utc) - DateTime.UnixEpoch).TotalMilliseconds;
 
@@ -116,21 +166,29 @@ public static class MediaProbe
     /// <summary>Size + first and last 64 KiB: finds the same file after a move or in another source without reading all of it.</summary>
     public static string QuickHash(string path, long length)
     {
-        const int chunk = 64 * 1024;
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.RandomAccess);
+        var head = new byte[QuickChunk];
+        var n = fs.ReadAtLeast(head, (int)Math.Min(QuickChunk, length), throwOnEndOfStream: false);
+        var tail = new byte[QuickChunk];
+        var m = 0;
+        if (length > 2 * QuickChunk)
+        {
+            fs.Seek(-QuickChunk, SeekOrigin.End);
+            m = fs.ReadAtLeast(tail, QuickChunk, throwOnEndOfStream: false);
+        }
+        return QuickHash(length, head.AsSpan(0, n), tail.AsSpan(0, m));
+    }
+
+    private const int QuickChunk = 64 * 1024;
+
+    private static string QuickHash(long length, ReadOnlySpan<byte> head, ReadOnlySpan<byte> tail)
+    {
         var hasher = new XxHash3();
         Span<byte> lenBytes = stackalloc byte[8];
         BitConverter.TryWriteBytes(lenBytes, length);
         hasher.Append(lenBytes);
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.RandomAccess);
-        var buffer = new byte[chunk];
-        var n = fs.ReadAtLeast(buffer, (int)Math.Min(chunk, length), throwOnEndOfStream: false);
-        hasher.Append(buffer.AsSpan(0, n));
-        if (length > 2 * chunk)
-        {
-            fs.Seek(-chunk, SeekOrigin.End);
-            n = fs.ReadAtLeast(buffer, chunk, throwOnEndOfStream: false);
-            hasher.Append(buffer.AsSpan(0, n));
-        }
+        hasher.Append(head);
+        hasher.Append(tail);
         return Convert.ToHexStringLower(hasher.GetCurrentHash());
     }
 }

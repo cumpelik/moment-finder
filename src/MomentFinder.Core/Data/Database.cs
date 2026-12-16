@@ -311,6 +311,9 @@ public sealed class Database
         // 19: a photo or video the user turned (0, 90, 180, 270 degrees clockwise): shown turned, the file and what
         // is stored about it (boxes, tracks) stay in the file's own coordinates (Media.QuarterTurn).
         "ALTER TABLE media ADD COLUMN rotation INTEGER NOT NULL DEFAULT 0;",
+        // 20: a file of a folder in the cloud known only from the listing (its name, size and the date its path
+        // says): shown at once, read later. Thumbnails, analysis and the other computers wait until it is read.
+        "ALTER TABLE media ADD COLUMN listed INTEGER NOT NULL DEFAULT 0;",
     ];
 
     /// <summary>

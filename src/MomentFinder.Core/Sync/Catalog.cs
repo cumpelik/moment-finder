@@ -22,7 +22,7 @@ public static class Catalog
     private const string RowColumns = """
         uid AS Uid, rel_path AS RelPath, kind AS Kind, size AS Size, mtime AS Mtime, quick_hash AS QuickHash, taken_at AS TakenAt,
         width AS Width, height AS Height, duration_ms AS DurationMs, lat AS Lat, lon AS Lon, camera AS Camera,
-        taken_from_file AS TakenFromFile, missing AS Missing
+        taken_from_file AS TakenFromFile, missing AS Missing, listed AS Listed
         """;
 
     private static string Json(string folder, Row r) =>
@@ -40,7 +40,7 @@ public static class Catalog
         if (uid == null || FactStore.Get(c, tx, Keys.Folder(uid), "def") == null || FactStore.Get(c, tx, Keys.Folder(uid), "deleted") == "1")
             return;
         var r = c.QuerySingle<Row>($"SELECT {RowColumns} FROM media WHERE id=@mediaId", new { mediaId }, tx);
-        if (r.Uid == null || r.Missing) return;
+        if (r.Uid == null || r.Missing || r.Listed) return;
         var obj = Keys.Media(r.Uid);
         var json = Json(uid, r);
         if (FactStore.Get(c, tx, obj, "file") != json) db.Facts.Set(c, tx, obj, "file", json);
@@ -64,6 +64,7 @@ public static class Catalog
         public string? Camera { get; init; }
         public bool? TakenFromFile { get; init; }
         public bool Missing { get; init; }
+        public bool Listed { get; init; }
     }
 
     /// <summary>
@@ -86,6 +87,8 @@ public static class Catalog
         foreach (var r in rows)
         {
             if (r.Uid == null) continue;
+            // Only listed, not read yet: said when it is read (with its date and its key for the thumbnail).
+            if (r.Listed) continue;
             var obj = Keys.Media(r.Uid);
             var wasGone = said.GetValueOrDefault((obj, "gone")) == "1";
             if (r.Missing)
@@ -138,7 +141,7 @@ public static class Catalog
             // A changed file is read again (thumbnail, analysis); the same one only follows the facts.
             c.Execute("""
                 UPDATE media SET kind=@K, mtime=@Mtime, taken_at=@Taken, width=@W, height=@H, duration_ms=@D, lat=@Lat, lon=@Lon,
-                       camera=@Cam, taken_from_file=@Tff, missing=@missing,
+                       camera=@Cam, taken_from_file=@Tff, missing=@missing, listed=0,
                        thumb_state=CASE WHEN size<>@Size OR ifnull(quick_hash,'')<>ifnull(@Q,'') THEN 0 ELSE thumb_state END,
                        analysis_version=CASE WHEN size<>@Size OR ifnull(quick_hash,'')<>ifnull(@Q,'') THEN 0 ELSE analysis_version END,
                        size=@Size, quick_hash=@Q

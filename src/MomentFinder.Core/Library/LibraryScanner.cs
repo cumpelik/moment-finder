@@ -19,6 +19,12 @@ public sealed class LibraryScanner
     /// </summary>
     public Action<Source>? BatchRead { get; set; }
 
+    /// <summary>
+    /// The address a video of a folder in the cloud can be read from in parts (null: it cannot, it is downloaded
+    /// then); set by the indexer.
+    /// </summary>
+    public Func<MediaItem, CancellationToken, Task<string?>>? VideoStream { get; set; }
+
     public LibraryScanner(MediaRepository repo, Cloud.Rclone? rclone = null)
     {
         _repo = repo;
@@ -138,8 +144,10 @@ public sealed class LibraryScanner
     }
 
     /// <summary>
-    /// A cloud source: the listing says what changed; new and changed files are fetched into the cache in
-    /// batches (rclone transfers several at once) and read like local files. The cache is trimmed later.
+    /// A cloud source: the listing says what changed, and the new files are in the library at once, known by their
+    /// names (Listed). Then they are read in batches: photos are fetched into the cache (rclone transfers several at
+    /// once) and read like local files, videos are read from where they are when they can be (VideoStream). The
+    /// cache is trimmed later.
     /// </summary>
     private async Task<ScanResult> ScanCloudAsync(Source source, IProgress<string>? progress, CancellationToken ct)
     {
@@ -159,37 +167,62 @@ public sealed class LibraryScanner
             if (FileTypes.KindOf(f.Path) == null || IsIgnored(f.Path)) continue;
             seen.Add(f.Path);
             // The same place and size (also when uploaded again): not worth fetching and analyzing again.
-            if (known.TryGetValue(f.Path, out var k) && k.Size == f.Size && !k.IsMissing) continue;
+            if (known.TryGetValue(f.Path, out var k) && k.Size == f.Size && !k.IsMissing && !k.IsListed) continue;
             todo.Add(f);
         }
         var movedIds = new HashSet<long>();
+        bool IsNew(string relPath) => !known.TryGetValue(relPath, out var k) || k.IsListed;
+
+        // A first reading takes long (every photo fetched, every video looked into): the folders and the files are
+        // in the library at once, dated by their paths, and what is read fills in.
+        _repo.AddListed(source.Id, todo.Where(f => !known.ContainsKey(f.Path)).Select(f => Listed(f)).ToList());
 
         var done = 0;
         progress?.Report($"Reading the new photos and videos of {source.Name}: 0/{todo.Count}");
-        // Small batches: every file is fetched before it is read, and each batch shows in the library at once.
+        // Small batches: each batch shows in the library at once.
         foreach (var all in todo.Chunk(20))
         {
             // Another computer of the library may be reading the same folder now: what it read meanwhile is known
             // here already and is not fetched a second time.
             var now = _repo.KnownFiles(source.Id);
-            var chunk = all.Where(f => !(now.TryGetValue(f.Path, out var k) && k.Size == f.Size && !k.IsMissing)).ToArray();
+            var chunk = all.Where(f => !(now.TryGetValue(f.Path, out var k) && k.Size == f.Size && !k.IsMissing && !k.IsListed)).ToArray();
             done += all.Length - chunk.Length;
             if (chunk.Length == 0) continue;
-            var list = Path.Combine(source.Root, ".files-" + Guid.NewGuid().ToString("N") + ".txt");
-            Directory.CreateDirectory(source.Root);
-            await File.WriteAllLinesAsync(list, chunk.Select(f => f.Path), ct);
-            try
+            var scanned = new ConcurrentBag<ScannedFile>();
+            // A video is read from where it is: its start and end and what ffprobe asks for, not the whole video (a
+            // second or two against minutes). A few at once: most of the time goes to waiting for the storage.
+            if (VideoStream != null)
             {
-                await _rclone.RunAsync(["copy", source.Remote, source.Root, "--files-from-raw", list, "--transfers", "6"], ct);
+                var videos = chunk.Where(f => FileTypes.KindOf(f.Path) == MediaKind.Video && !File.Exists(LocalOf(source, f))).ToList();
+                await Parallel.ForEachAsync(videos, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (f, token) =>
+                {
+                    var item = new MediaItem
+                    {
+                        SourceId = source.Id, RelPath = f.Path, Kind = MediaKind.Video, Size = f.Size, SourceRoot = source.Root, SourceRemote = source.Remote,
+                    };
+                    if (await VideoStream(item, token) is { } url && await MediaProbe.ProbeVideoAtAsync(url, f.Path, f.Size, f.ModTime, token) is { } probed)
+                        scanned.Add(probed);
+                });
             }
-            finally
+            var streamed = scanned.Select(f => f.RelPath).ToHashSet(StringComparer.Ordinal);
+            var fetch = chunk.Where(f => !streamed.Contains(f.Path)).ToList();
+            if (fetch.Count > 0)
             {
-                File.Delete(list);
+                var list = Path.Combine(source.Root, ".files-" + Guid.NewGuid().ToString("N") + ".txt");
+                Directory.CreateDirectory(source.Root);
+                await File.WriteAllLinesAsync(list, fetch.Select(f => f.Path), ct);
+                try
+                {
+                    await _rclone.RunAsync(["copy", source.Remote, source.Root, "--files-from-raw", list, "--transfers", "6"], ct);
+                }
+                finally
+                {
+                    File.Delete(list);
+                }
             }
-            var scanned = new List<ScannedFile>();
-            foreach (var f in chunk)
+            foreach (var f in fetch)
             {
-                var local = Path.Combine(source.Root, f.Path.Replace('/', Path.DirectorySeparatorChar));
+                var local = LocalOf(source, f);
                 if (!File.Exists(local)) continue;
                 var info = new FileInfo(local);
                 try
@@ -208,8 +241,10 @@ public sealed class LibraryScanner
             var fresh = new List<ScannedFile>();
             foreach (var f in scanned)
             {
-                if (!known.ContainsKey(f.RelPath) && MovedFrom(source, f, movedIds, seen) is { } old)
+                if (IsNew(f.RelPath) && MovedFrom(source, f, movedIds, seen) is { } old)
                 {
+                    // The row it was listed with makes way for the one that knows everything about it.
+                    _repo.DeleteListed(source.Id, [f.RelPath]);
                     _repo.Move(old, source.Id, f.RelPath, f.Mtime);
                     movedIds.Add(old);
                 }
@@ -221,11 +256,24 @@ public sealed class LibraryScanner
             progress?.Report($"Reading the new photos and videos of {source.Name}: {done}/{todo.Count}");
         }
 
-        var missing = known.Values.Where(k => !k.IsMissing && !seen.Contains(k.RelPath) && !movedIds.Contains(k.Id)).Select(k => k.Id).ToList();
+        var gone = known.Values.Where(k => !k.IsMissing && !seen.Contains(k.RelPath) && !movedIds.Contains(k.Id)).ToList();
+        // Listed by an earlier reading that did not end, and gone since: never read, nothing to keep of them.
+        _repo.DeleteListed(source.Id, gone.Where(k => k.IsListed).Select(k => k.RelPath));
+        var missing = gone.Where(k => !k.IsListed).Select(k => k.Id).ToList();
         _repo.SetMissing(missing, true);
         _repo.SetLastScan(source.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        var added = todo.Count(t => !known.ContainsKey(t.Path));
+        var added = todo.Count(t => IsNew(t.Path));
         return new ScanResult(added - movedIds.Count, todo.Count - added, missing.Count, seen.Count, movedIds.Count);
+    }
+
+    private static string LocalOf(Source source, Cloud.RemoteFile f) => Path.Combine(source.Root, f.Path.Replace('/', Path.DirectorySeparatorChar));
+
+    /// <summary>A file as the listing tells it: its name, its size, and the date its path says (else when it was uploaded).</summary>
+    private static ScannedFile Listed(Cloud.RemoteFile f)
+    {
+        var uploaded = MediaProbe.ToTakenAt(f.ModTime.LocalDateTime);
+        return new ScannedFile(f.Path, FileTypes.KindOf(f.Path)!.Value, f.Size, f.ModTime.ToUnixTimeMilliseconds(), null,
+            PathDate.TakenAt(f.Path, uploaded) ?? uploaded, null, null, null, null, null, null, TakenFromFile: true);
     }
 
     /// <summary>Folders of other applications (thumbnail caches, editors' previews) are not part of the library.</summary>
