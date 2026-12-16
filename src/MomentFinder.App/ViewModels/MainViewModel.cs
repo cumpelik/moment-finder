@@ -565,7 +565,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty, NotifyPropertyChangedFor(nameof(UploadHint))] private string _dropHint = "";
     /// <summary>What the upload view says above the browser: how it works, or where the dragged things would go.</summary>
     public string UploadHint => DropHint.Length > 0 ? DropHint
-        : "Drag files or folders from here onto a folder on the left (or onto the photos: into the folder shown). It starts at once and runs in the background.";
+        : "Drag files or folders from here onto a folder on the left (or onto the photos: into the folder shown). It asks once, then runs in the background.";
     /// <summary>How the photos were shown before the upload view turned the folders' tree on.</summary>
     private (GroupOption By, bool Tree)? _beforeUpload;
 
@@ -627,6 +627,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         var name = _sources.FirstOrDefault(s => s.Id == where.SourceId)?.Name ?? "";
         return where.Folder.Length == 0 ? name : $"{name} / {where.Folder.Replace("/", " / ")}";
+    }
+
+    /// <summary>
+    /// What a drop onto a folder would do, asked before it starts: a folder is easily dropped one row off, and a folder
+    /// dropped onto the folder of the same name ends up inside it.
+    /// </summary>
+    public string DropQuestion(IReadOnlyList<(string Name, bool IsFolder)> what, string from, (long SourceId, string Folder) where)
+    {
+        var into = PlaceWords(where);
+        var folders = what.Where(w => w.IsFolder).Select(w => w.Name).ToList();
+        var files = what.Count - folders.Count;
+        var named = what.Count == 1 ? $"the {(folders.Count == 1 ? "folder" : "file")} {what[0].Name}"
+            : string.Join(" and ", new[] { (folders.Count, "folder"), (files, "file") }.Where(p => p.Item1 > 0)
+                .Select(p => $"{p.Item1:N0} {p.Item2}{(p.Item1 == 1 ? "" : "s")}"));
+        var text = $"Copy {named} from {from} into {into}?";
+        if (folders.Count > 0)
+            text += "\n\nAfterwards: " + string.Join(", ", folders.Take(3).Select(f => $"{into} / {f}")) + (folders.Count > 3 ? ", ..." : "") + ".";
+        var last = where.Folder[(where.Folder.LastIndexOf('/') + 1)..];
+        if (folders.FirstOrDefault(f => last.Length > 0 && string.Equals(f, last, StringComparison.CurrentCultureIgnoreCase)) is { } same)
+            text += $"\n\nThe folder {same} goes into a folder that is called {same} too. To put it beside it, drop it onto the folder above.";
+        return text;
     }
 
     /// <summary>Dragged out of the browser and dropped onto a folder: uploaded (or copied from the other storage) there, in the background.</summary>

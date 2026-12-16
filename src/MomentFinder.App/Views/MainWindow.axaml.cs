@@ -989,12 +989,21 @@ public partial class MainWindow : Window
         }
         else if (e.DataTransfer.TryGetValue(BrowseDrag.Format) is { } drag)
         {
-            if (target is { } t) error = _vm.Drop(drag, t.Where);
+            // Copying many gigabytes into the wrong folder is easy to start and slow to undo: said first.
+            if (target is { } t && await Dialogs.ConfirmAsync(this, drag.Cloud == null ? "Upload" : "Copy",
+                    _vm.DropQuestion(drag.Entries.Select(x => (x.Name, x.IsFolder)).ToList(),
+                        drag.Cloud is { } cloud ? $"{drag.Where} ({cloud.Name})" : drag.Where, t.Where)))
+                error = _vm.Drop(drag, t.Where);
         }
         else if (e.DataTransfer.TryGetFiles()?.Select(f => f.TryGetLocalPath()).OfType<string>().ToList() is { Count: > 0 } paths)
         {
-            // Onto a folder: it starts. Elsewhere: where it goes is asked first.
-            if (target is { Named: true } named) error = _vm.Drop(paths, named.Where);
+            // Onto a folder: asked, then it starts. Elsewhere: where it goes is asked first.
+            if (target is { Named: true } named)
+            {
+                if (await Dialogs.ConfirmAsync(this, "Upload", _vm.DropQuestion(
+                        paths.Select(x => (Path.GetFileName(x.TrimEnd('\\', '/')), Directory.Exists(x))).ToList(), "this computer", named.Where)))
+                    error = _vm.Drop(paths, named.Where);
+            }
             else ShowOverlay(new CloudPutPanel(_vm.PutUpload(paths, target?.Where)));
         }
         if (error != null) await Dialogs.InfoAsync(this, "It did not start", error);

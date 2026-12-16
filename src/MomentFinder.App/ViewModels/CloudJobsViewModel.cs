@@ -232,6 +232,13 @@ public sealed partial class CloudJobsViewModel : ObservableObject
     [RelayCommand]
     private void Stop(JobRow row) => _jobs.Stop(row.Id);
 
+    /// <summary>The one that runs now, stopped right from the line above the photos.</summary>
+    [RelayCommand]
+    private void StopRunning()
+    {
+        if (Rows.FirstOrDefault(r => r.Running) is { } row) _jobs.Stop(row.Id);
+    }
+
     [RelayCommand]
     private void Retry(JobRow row) => _jobs.Retry(row.Id);
 

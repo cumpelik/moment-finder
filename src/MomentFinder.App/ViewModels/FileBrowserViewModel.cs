@@ -40,6 +40,8 @@ public sealed partial class FileBrowserViewModel : ObservableObject
     private const string PathSetting = "upload_browser_path";
     private readonly LibraryHost _host;
     private string _root = "";
+    /// <summary>The folder the entries shown are in: a storage answers slowly, and a second double click must not go one deeper.</summary>
+    private string _shown = "";
     private int _listing;
 
     public ObservableCollection<BrowsePlace> Places { get; } = [];
@@ -89,7 +91,7 @@ public sealed partial class FileBrowserViewModel : ObservableObject
     public Task OpenAsync(BrowseEntry entry)
     {
         if (!entry.IsFolder) return Task.CompletedTask;
-        Path = entry.LocalPath ?? (Path.Length == 0 ? entry.Name : $"{Path}/{entry.Name}");
+        Path = entry.LocalPath ?? CloudService.Join(_shown, entry.Name);
         return ListAsync();
     }
 
@@ -110,6 +112,8 @@ public sealed partial class FileBrowserViewModel : ObservableObject
         var place = Place;
         var path = Path;
         Status = IsLocal ? "" : "Looking into the storage...";
+        // A storage takes a few seconds: the old folder's entries are not left there to be clicked meanwhile.
+        if (!IsLocal) Entries.Clear();
         List<BrowseEntry> entries;
         try
         {
@@ -135,6 +139,7 @@ public sealed partial class FileBrowserViewModel : ObservableObject
             return;
         }
         if (mine != _listing) return;
+        _shown = path;
         Entries.Clear();
         foreach (var e in entries) Entries.Add(e);
         OnPropertyChanged(nameof(PlaceText));
