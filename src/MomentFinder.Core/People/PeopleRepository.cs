@@ -477,6 +477,8 @@ public sealed class PeopleRepository
 
     public void SaveAssignments(IEnumerable<DetectionRow> rows)
     {
+        // Nothing to write: no transaction, so nothing waits for the write lock.
+        if (rows.TryGetNonEnumeratedCount(out var count) && count == 0) return;
         using var c = _db.Open();
         using var tx = c.BeginTransaction();
         foreach (var r in rows)

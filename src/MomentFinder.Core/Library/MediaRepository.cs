@@ -8,6 +8,8 @@ namespace MomentFinder.Library;
 public sealed record MediaFilter
 {
     public long? SourceId { get; init; }
+    /// <summary>With SourceId: only this folder of the source and the folders in it ("a/b", no slash at the ends).</summary>
+    public string? Folder { get; init; }
     public MediaKind? Kind { get; init; }
     /// <summary>Inclusive, TakenAt milliseconds.</summary>
     public long? From { get; init; }
@@ -83,6 +85,17 @@ public sealed class MediaRepository
     {
         using var c = _db.Open();
         return c.Query<Source>("SELECT * FROM source ORDER BY name COLLATE NOCASE").ToList();
+    }
+
+    /// <summary>How many photos and videos each folder has right in it (not in its folders), per source: the folders on the left.</summary>
+    public List<FolderCount> FolderCounts()
+    {
+        using var c = _db.Open();
+        // rtrim(path, path without its slashes) leaves the path up to its last slash: the folder the file is in.
+        return c.Query<FolderCount>("""
+            SELECT source_id AS SourceId, rtrim(rel_path, replace(rel_path, '/', '')) AS Folder, COUNT(*) AS Count
+            FROM media WHERE missing=0 GROUP BY source_id, Folder
+            """).ToList();
     }
 
     public Dictionary<long, long> CountBySource()
@@ -362,6 +375,13 @@ public sealed class MediaRepository
         }
         sql.Append(" WHERE m.missing=0 AND s.enabled=1");
         if (filter.SourceId is { } sourceId) { sql.Append(" AND m.source_id=@sourceId"); p.Add("sourceId", sourceId); }
+        // The path starts with the folder: compared as it is (LIKE would read _ in "112___10" as any letter).
+        if (filter.Folder is { Length: > 0 } folder)
+        {
+            sql.Append(" AND substr(m.rel_path,1,@folderLength)=@folderPrefix");
+            p.Add("folderLength", folder.Length + 1);
+            p.Add("folderPrefix", folder + "/");
+        }
         if (filter.Ids is { } ids) { sql.Append(" AND m.id IN @ids"); p.Add("ids", ids); }
         if (filter.Kind is { } kind) { sql.Append(" AND m.kind=@kind"); p.Add("kind", (int)kind); }
         if (filter.From is { } from) { sql.Append(" AND m.taken_at>=@from"); p.Add("from", from); }
@@ -630,6 +650,15 @@ public sealed class PendingWork
     public long Thumbnails { get; init; }
     public long Search { get; init; }
     public long People { get; init; }
+}
+
+/// <summary>A folder of a source and how many are right in it (see MediaRepository.FolderCounts).</summary>
+public sealed class FolderCount
+{
+    public long SourceId { get; init; }
+    /// <summary>With a slash at its end; empty: the source's own top.</summary>
+    public string Folder { get; init; } = "";
+    public long Count { get; init; }
 }
 
 /// <summary>One folder with what waits in it (see MediaRepository.PendingFolders).</summary>

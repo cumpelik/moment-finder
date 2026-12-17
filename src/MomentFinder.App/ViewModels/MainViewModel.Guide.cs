@@ -121,8 +121,8 @@ public sealed partial class MainViewModel
         GuidePlace.Bucket => "Click + at BUCKETS and give it a name. Then select photos and press B (or Add to bucket above). Open the bucket on the left to order them and copy them out.",
         GuidePlace.Upload or GuidePlace.MoveDelete when !hasCloudFolder =>
             "This works in a folder in the cloud. Add one first: + at SOURCES, Folder in the cloud...",
-        GuidePlace.Upload => "On the right: this computer's files, or Another storage... for OneDrive and the others. Drag them onto a folder of the tree on the left; it asks before it copies.",
-        GuidePlace.MoveDelete => "Select photos, then Move or Delete above them. A whole folder: right click it in the tree.",
+        GuidePlace.Upload => "On the right: this computer's files, or Another storage... for OneDrive and the others. Drag them onto a folder on the left (the arrow opens the folders in it); it asks before it copies.",
+        GuidePlace.MoveDelete => "Select photos, then Move or Delete on the ribbon above them. A whole folder: open the arrow at the folder on the left, choose the folder, then Move folder, Rename folder or Delete folder on the Cloud folder tab.",
         _ => "",
     };
 }

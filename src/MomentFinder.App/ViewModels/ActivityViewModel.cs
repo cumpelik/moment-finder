@@ -24,9 +24,22 @@ public sealed partial class WorkRow(WorkStage stage, MaterialIconKind icon, stri
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PauseText), nameof(PauseTip))] private bool _paused;
     /// <summary>Something did not go: it shows in orange.</summary>
     [ObservableProperty] private bool _attention;
+    /// <summary>Where the waiting photos are, one folder a line, the fullest first.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasFolders), nameof(FoldersTitle))] private List<FolderLine> _folders = [];
+    public bool HasFolders => Folders.Count > 0;
+    public string FoldersTitle => Folders.Count == 1 ? "In this folder:" : $"In {Folders.Count:N0} folders, the fullest first:";
+
+    /// <summary>A new list only when it changed: the list keeps where it was scrolled to.</summary>
+    public void ShowFolders(List<FolderLine> folders)
+    {
+        if (!folders.SequenceEqual(Folders)) Folders = folders;
+    }
     public string PauseText => Paused ? "Continue" : "Pause";
     public string PauseTip => Paused ? "Lets it go on" : "Holds it back until you let it go on; the rest goes on meanwhile and gets done sooner";
 }
+
+/// <summary>A folder with how many wait in it.</summary>
+public sealed record FolderLine(string Place, string Count);
 
 /// <summary>A line of the history.</summary>
 public sealed record HistoryRow(long Id, string When, string Title, string Took, bool Problem);
@@ -230,18 +243,11 @@ public sealed partial class ActivityViewModel : ObservableObject
     private string About(WorkStage stage, long n) =>
         _rates.GetValueOrDefault(stage) is { } perItem && n > 0 ? $", about {Format.Span(TimeSpan.FromSeconds(perItem * n))}" : "";
 
-    /// <summary>Where they wait: the folders with the most of them, and how many other folders.</summary>
-    private string Where(Func<PendingFolder, long> count)
-    {
-        var folders = _folders.Select(f => (f.Place, Count: count(f))).Where(f => f.Count > 0)
-            .OrderByDescending(f => f.Count).ThenBy(f => f.Place, StringComparer.CurrentCultureIgnoreCase).ToList();
-        if (folders.Count == 0) return "";
-        const int shown = 3;
-        var top = string.Join(", ", folders.Take(shown).Select(f => $"{f.Place} ({f.Count:N0})"));
-        var more = folders.Count - shown;
-        return (folders.Count == 1 ? "\nIn " : "\nMost of them in ") + top +
-               (more == 1 ? " and 1 more folder." : more > 1 ? $" and {more:N0} more folders." : ".");
-    }
+    /// <summary>Where they wait: every folder with some of them, the fullest first.</summary>
+    private List<FolderLine> Where(Func<PendingFolder, long> count) =>
+        _folders.Select(f => (f.Place, Count: count(f))).Where(f => f.Count > 0)
+            .OrderByDescending(f => f.Count).ThenBy(f => f.Place, StringComparer.CurrentCultureIgnoreCase)
+            .Select(f => new FolderLine(f.Place, f.Count.ToString("N0", CultureInfo.CurrentCulture))).ToList();
 
     private static string At(DateTimeOffset t) =>
         t <= DateTimeOffset.UtcNow ? "soon" : "at " + t.LocalDateTime.ToString("H:mm", CultureInfo.CurrentCulture);
@@ -298,13 +304,21 @@ public sealed partial class ActivityViewModel : ObservableObject
             var waits = row.Stage switch
             {
                 WorkStage.Reading => indexer.ReadingWaits ? "Folders wait to be read: the ones that changed, or were asked for."
-                    : p is { Listed: > 0 } ? $"{p.Listed:N0} files of folders in the cloud are known from the list and wait to be read." + Where(f => f.Listed) : "",
-                WorkStage.Thumbnails => p is { Thumbnails: > 0 } ? Items(p.Thumbnails) + About(row.Stage, p.Thumbnails) + "." + Where(f => f.Thumbnails) : "",
-                WorkStage.Search => indexer.HasSearch && p is { Search: > 0 } ? Items(p.Search) + About(row.Stage, p.Search) + "." + Where(f => f.Search) : "",
-                WorkStage.People => indexer.HasPeople && p is { People: > 0 } ? Items(p.People) + About(row.Stage, p.People) + "." + Where(f => f.People) : "",
+                    : p is { Listed: > 0 } ? $"{p.Listed:N0} files of folders in the cloud are known from the list and wait to be read." : "",
+                WorkStage.Thumbnails => p is { Thumbnails: > 0 } ? Items(p.Thumbnails) + About(row.Stage, p.Thumbnails) + "." : "",
+                WorkStage.Search => indexer.HasSearch && p is { Search: > 0 } ? Items(p.Search) + About(row.Stage, p.Search) + "." : "",
+                WorkStage.People => indexer.HasPeople && p is { People: > 0 } ? Items(p.People) + About(row.Stage, p.People) + "." : "",
                 WorkStage.Matching => indexer.MatchingWaits ? "Once the people are looked for, all the photos are matched to the names." : "",
                 _ => "",
             };
+            row.ShowFolders(row.Stage switch
+            {
+                WorkStage.Reading when !indexer.ReadingWaits && p is { Listed: > 0 } => Where(f => f.Listed),
+                WorkStage.Thumbnails when p is { Thumbnails: > 0 } => Where(f => f.Thumbnails),
+                WorkStage.Search when indexer.HasSearch && p is { Search: > 0 } => Where(f => f.Search),
+                WorkStage.People when indexer.HasPeople && p is { People: > 0 } => Where(f => f.People),
+                _ => [],
+            });
             // A paused step with nothing to do holds nothing back: it shows again when work comes for it. The 360
             // copies are not counted ahead, so once paused they stay in sight with their Continue.
             if (waits.Length > 0 || row.Stage == WorkStage.Videos360 && indexer.IsPaused(row.Stage)) Waiting(row, waits);

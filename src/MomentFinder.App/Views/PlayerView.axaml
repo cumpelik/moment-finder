@@ -19,8 +19,24 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Cursor" Value="SizeWestEast" />
         </Style>
-        <Style Selector="Button.active">
+        <Style Selector="Button.active, ToggleButton.active">
             <Setter Property="Foreground" Value="#F59E0B" />
+        </Style>
+        <!-- A thin line between groups of buttons in a bar -->
+        <Style Selector="Border.divider">
+            <Setter Property="Width" Value="1" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Margin" Value="6,0" />
+            <Setter Property="Background" Value="#40FFFFFF" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.study">
+            <Setter Property="Background" Value="#26F59E0B" />
+            <Setter Property="BorderBrush" Value="#66F59E0B" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
         </Style>
     </UserControl.Styles>
 
@@ -71,6 +87,55 @@
         <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}"
                    Foreground="#DDDDDD" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" />
 
+        <!-- Up top what is done with the photo or video (full screen only: in the panel these are on the ribbon's
+             Photo or Video tab); at the bottom only the playing. -->
+        <Border x:Name="TopBar" Classes="overlay top" VerticalAlignment="Top">
+            <Border.Transitions>
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.25" />
+                </Transitions>
+            </Border.Transitions>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+                <Button x:Name="CloseButton" Command="{Binding CloseCommand}" ToolTip.Tip="Back to the photos (Esc)">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <mi:MaterialIcon Kind="ArrowLeft" />
+                        <TextBlock Text="Back" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <ToggleButton IsChecked="{Binding ShowPeople}" ToolTip.Tip="Show the people (I) and say who is who" Padding="8,4">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <mi:MaterialIcon Kind="AccountBoxOutline" />
+                            <TextBlock Text="Who is who" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <Border Classes="divider" />
+                    <Button Command="{Binding RotateLeftCommand}" IsVisible="{Binding !Is360}"
+                            ToolTip.Tip="Turn left (Shift+R): for a photo or video lying on its side. It stays turned.">
+                        <mi:MaterialIcon Kind="RotateLeft" />
+                    </Button>
+                    <Button Command="{Binding RotateRightCommand}" IsVisible="{Binding !Is360}"
+                            ToolTip.Tip="Turn right (R): for a photo or video lying on its side. It stays turned.">
+                        <mi:MaterialIcon Kind="RotateRight" />
+                    </Button>
+                    <Border Classes="divider" />
+                    <Button Command="{Binding AddToBucketCommand}" ToolTip.Tip="Add to the bucket (B)">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Panel>
+                                <mi:MaterialIcon Kind="BasketPlusOutline" IsVisible="{Binding !InBucket}" />
+                                <mi:MaterialIcon Kind="Basket" IsVisible="{Binding InBucket}" Foreground="{DynamicResource BucketBadgeBrush}" />
+                            </Panel>
+                            <TextBlock Text="Add to bucket" VerticalAlignment="Center" IsVisible="{Binding !InBucket}" />
+                            <TextBlock Text="In the bucket" VerticalAlignment="Center" IsVisible="{Binding InBucket}" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="FullScreenButton" ToolTip.Tip="Full screen (F)">
+                        <mi:MaterialIcon Kind="Fullscreen" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <Border x:Name="Overlay" Classes="overlay" VerticalAlignment="Bottom">
             <Border.Transitions>
                 <Transitions>
@@ -95,7 +160,7 @@
                     <TextBlock Grid.Column="1" Text="{Binding VideoTimeText}" VerticalAlignment="Center" Margin="12,0,0,0"
                                FontFeatures="tnum" />
                 </Grid>
-                <!-- Playing on the left (large), the title in the middle, tools on the right in groups -->
+                <!-- Playing on the left (large), the title in the middle, how it plays on the right -->
                 <Grid ColumnDefinitions="Auto,*,Auto">
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,20,0">
                         <Button Classes="transport" Command="{Binding PreviousCommand}" ToolTip.Tip="Previous (Left)">
@@ -120,83 +185,80 @@
                         <TextBlock Text="{Binding LoopText}" FontSize="12" Foreground="#F59E0B" TextTrimming="CharacterEllipsis"
                                    IsVisible="{Binding LoopText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
-                        <ComboBox ItemsSource="{Binding MomentChoices}" SelectedItem="{Binding MomentChoice}" IsVisible="{Binding ShowMomentChoices}"
-                                  VerticalAlignment="Center" MinWidth="150" Focusable="False"
-                                  ToolTip.Tip="What the videos play: whole, or only the moments of someone" />
-                        <!-- Looking at a technique: frame by frame, slow motion, loop (of a part chosen with Start / End) -->
-                        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" IsVisible="{Binding IsVideo}">
-                            <Button Command="{Binding NextFrameCommand}" IsEnabled="{Binding !IsRunning}" ToolTip.Tip="One frame further (.), when paused">
-                                <mi:MaterialIcon Kind="StepForward" />
-                            </Button>
-                            <Button Classes.active="{Binding IsSlowOrFast}" MinWidth="46" ToolTip.Tip="Speed: slow motion ([ slower, ] faster)">
-                                <TextBlock Text="{Binding RateText}" />
-                                <Button.Flyout>
-                                    <MenuFlyout>
-                                        <MenuItem Header="0.1×" Command="{Binding SetRateCommand}" CommandParameter="0.1" />
-                                        <MenuItem Header="0.25×" Command="{Binding SetRateCommand}" CommandParameter="0.25" />
-                                        <MenuItem Header="0.5×" Command="{Binding SetRateCommand}" CommandParameter="0.5" />
-                                        <MenuItem Header="0.75×" Command="{Binding SetRateCommand}" CommandParameter="0.75" />
-                                        <MenuItem Header="1×  normal" Command="{Binding SetRateCommand}" CommandParameter="1" />
-                                        <MenuItem Header="1.5×" Command="{Binding SetRateCommand}" CommandParameter="1.5" />
-                                        <MenuItem Header="2×" Command="{Binding SetRateCommand}" CommandParameter="2" />
-                                    </MenuFlyout>
-                                </Button.Flyout>
-                            </Button>
-                            <ToggleButton IsChecked="{Binding Loop}" ToolTip.Tip="Loop on / off: the video, or the part marked with Start and End, again and again (L)">
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" IsVisible="{Binding IsVideo}">
+                        <Button Command="{Binding ToggleMuteCommand}" ToolTip.Tip="Sound on / off (Up / Down: volume)">
+                            <Panel>
+                                <mi:MaterialIcon Kind="VolumeHigh" IsVisible="{Binding !IsMuted}" />
+                                <mi:MaterialIcon Kind="VolumeOff" IsVisible="{Binding IsMuted}" />
+                            </Panel>
+                        </Button>
+                        <Slider Minimum="0" Maximum="100" Value="{Binding Volume}" Width="70" VerticalAlignment="Center" Focusable="False" />
+                        <Border Classes="divider" />
+                        <Button Classes.active="{Binding IsSlowOrFast}" MinWidth="46" ToolTip.Tip="Speed: slow motion ([ slower, ] faster)">
+                            <TextBlock Text="{Binding RateText}" />
+                            <Button.Flyout>
+                                <MenuFlyout>
+                                    <MenuItem Header="0.1×" Command="{Binding SetRateCommand}" CommandParameter="0.1" />
+                                    <MenuItem Header="0.25×" Command="{Binding SetRateCommand}" CommandParameter="0.25" />
+                                    <MenuItem Header="0.5×" Command="{Binding SetRateCommand}" CommandParameter="0.5" />
+                                    <MenuItem Header="0.75×" Command="{Binding SetRateCommand}" CommandParameter="0.75" />
+                                    <MenuItem Header="1×  normal" Command="{Binding SetRateCommand}" CommandParameter="1" />
+                                    <MenuItem Header="1.5×" Command="{Binding SetRateCommand}" CommandParameter="1.5" />
+                                    <MenuItem Header="2×" Command="{Binding SetRateCommand}" CommandParameter="2" />
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                        <ToggleButton IsChecked="{Binding Loop}" ToolTip.Tip="Loop on / off: the video, or the part marked in Study, again and again (L)">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
                                 <mi:MaterialIcon Kind="Repeat" />
-                            </ToggleButton>
-                            <Button Command="{Binding SetLoopStartCommand}" ToolTip.Tip="The loop starts where the video is now (works paused too)">
-                                <TextBlock Text="Start" FontSize="12" />
-                            </Button>
-                            <Button Command="{Binding SetLoopEndCommand}" ToolTip.Tip="The loop ends where the video is now, and starts playing">
-                                <TextBlock Text="End" FontSize="12" />
-                            </Button>
-                            <!-- Always there (faded without a part), so Start and End never move under the mouse -->
-                            <Button Command="{Binding ClearLoopPartCommand}" IsEnabled="{Binding HasLoopPart}" ToolTip.Tip="Forget the marked part">
-                                <TextBlock Text="Clear" FontSize="12" />
-                            </Button>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" IsVisible="{Binding IsVideo}">
-                            <Button Command="{Binding ToggleMuteCommand}" ToolTip.Tip="Sound on / off (Up / Down: volume)" Focusable="False">
-                                <Panel>
-                                    <mi:MaterialIcon Kind="VolumeHigh" IsVisible="{Binding !IsMuted}" />
-                                    <mi:MaterialIcon Kind="VolumeOff" IsVisible="{Binding IsMuted}" />
-                                </Panel>
-                            </Button>
-                            <Slider Minimum="0" Maximum="100" Value="{Binding Volume}" Width="70" VerticalAlignment="Center" Focusable="False" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                            <ToggleButton IsChecked="{Binding ShowPeople}" ToolTip.Tip="Show the people (I) and say who is who"
-                                          Padding="8,4">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <mi:MaterialIcon Kind="AccountBoxOutline" Width="20" Height="20" />
-                                    <TextBlock Text="Who is who" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </ToggleButton>
-                            <Button Command="{Binding RotateLeftCommand}" IsVisible="{Binding !Is360}"
-                                    ToolTip.Tip="Turn left (Shift+R): for a photo or video lying on its side. It stays turned.">
-                                <mi:MaterialIcon Kind="RotateLeft" />
-                            </Button>
-                            <Button Command="{Binding RotateRightCommand}" IsVisible="{Binding !Is360}"
-                                    ToolTip.Tip="Turn right (R): for a photo or video lying on its side. It stays turned.">
-                                <mi:MaterialIcon Kind="RotateRight" />
-                            </Button>
-                            <Button Command="{Binding AddToBucketCommand}" ToolTip.Tip="Add to the bucket (B)">
-                                <Panel>
-                                    <mi:MaterialIcon Kind="BasketPlusOutline" IsVisible="{Binding !InBucket}" />
-                                    <mi:MaterialIcon Kind="Basket" IsVisible="{Binding InBucket}" Foreground="{DynamicResource BucketBadgeBrush}" />
-                                </Panel>
-                            </Button>
-                            <Button x:Name="FullScreenButton" ToolTip.Tip="Full screen (F)">
-                                <mi:MaterialIcon Kind="Fullscreen" />
-                            </Button>
-                            <Button x:Name="CloseButton" Command="{Binding CloseCommand}" ToolTip.Tip="Close (Esc)">
-                                <mi:MaterialIcon Kind="Close" />
-                            </Button>
-                        </StackPanel>
+                                <TextBlock Text="Loop" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <ComboBox ItemsSource="{Binding MomentChoices}" SelectedItem="{Binding MomentChoice}" IsVisible="{Binding ShowMomentChoices}"
+                                  VerticalAlignment="Center" MinWidth="150" Focusable="False" Margin="6,0,0,0"
+                                  ToolTip.Tip="What the videos play: whole, or only the moments of someone" />
+                        <Border Classes="divider" />
+                        <ToggleButton IsChecked="{Binding Study}" Classes.active="{Binding Study}"
+                                      ToolTip.Tip="Study a movement: frame by frame, and a loop of one part (from Start to End)">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <mi:MaterialIcon Kind="MotionPlayOutline" />
+                                <TextBlock Text="Study" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </ToggleButton>
                     </StackPanel>
                 </Grid>
+                <!-- Looking at a technique: one frame further, and the part that loops (Start, End) -->
+                <Border Classes="study" IsVisible="{Binding IsStudyShown}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <TextBlock Text="Study" FontWeight="SemiBold" Foreground="#F59E0B" VerticalAlignment="Center" Margin="4,0,10,0" />
+                        <Button Command="{Binding NextFrameCommand}" IsEnabled="{Binding !IsRunning}" ToolTip.Tip="One frame further (.), when paused">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <mi:MaterialIcon Kind="StepForward" />
+                                <TextBlock Text="Next frame" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Border Classes="divider" />
+                        <Button Command="{Binding SetLoopStartCommand}" ToolTip.Tip="The loop starts where the video is now (works paused too)">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <mi:MaterialIcon Kind="RayStart" />
+                                <TextBlock Text="Loop starts here" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Command="{Binding SetLoopEndCommand}" ToolTip.Tip="The loop ends where the video is now, and starts playing">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <mi:MaterialIcon Kind="RayEnd" />
+                                <TextBlock Text="Loop ends here" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <!-- Always there (faded without a part), so Start and End never move under the mouse -->
+                        <Button Command="{Binding ClearLoopPartCommand}" IsEnabled="{Binding HasLoopPart}" ToolTip.Tip="Forget the marked part">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <mi:MaterialIcon Kind="CloseCircleOutline" />
+                                <TextBlock Text="Forget the part" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </Border>
     </Grid>

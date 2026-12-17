@@ -30,9 +30,10 @@ public partial class PlayerView : UserControl
         _hideOverlay = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         _hideOverlay.Tick += (_, _) =>
         {
-            if (Overlay.IsPointerOver || DateTime.UtcNow < _newsUntil) return;
+            if (Overlay.IsPointerOver || TopBar.IsPointerOver || DateTime.UtcNow < _newsUntil) return;
             _hideOverlay.Stop();
             Overlay.Opacity = 0;
+            TopBar.Opacity = 0;
             Root.Cursor = new Cursor(StandardCursorType.None);
         };
         Root.PointerMoved += OnPointerMoved;
@@ -42,7 +43,7 @@ public partial class PlayerView : UserControl
             // Not over an open list.
             if (e.Source is not Visual over || !Root.IsVisualAncestorOf(over)) return;
             if (_vm is { Is360: true } vm) vm.Look(0, 0, e.Delta.Y > 0 ? 0.9 : 1.1);
-            else if (over != Overlay && !Overlay.IsVisualAncestorOf(over) && e.Delta.Y != 0) ZoomAt(e.GetPosition(Root), e.Delta.Y > 0 ? 1.25 : 0.8);
+            else if (!OnBars(over) && e.Delta.Y != 0) ZoomAt(e.GetPosition(Root), e.Delta.Y > 0 ? 1.25 : 0.8);
             e.Handled = true;
         };
         Fit.SizeChanged += (_, _) => SetZoom(_zoom, _pan);
@@ -55,7 +56,7 @@ public partial class PlayerView : UserControl
             // An open list or menu (its events come through here too, though it is drawn in its own window) as well:
             // capturing the mouse for turning a 360 view would take the click away from the list.
             if (e.Source is not Visual onControls || !Root.IsVisualAncestorOf(onControls)
-                || onControls.GetSelfAndVisualAncestors().TakeWhile(v => v != Root).Any(v => v == Overlay || v is Button or Slider or ComboBox))
+                || onControls.GetSelfAndVisualAncestors().TakeWhile(v => v != Root).Any(v => v == Overlay || v == TopBar || v is Button or Slider or ComboBox))
             {
                 _pressedBox = null;
                 _dragFrom = null;
@@ -88,7 +89,7 @@ public partial class PlayerView : UserControl
         // A double click on the picture; quick clicks on a control (one frame further) are not one.
         Root.DoubleTapped += (_, e) =>
         {
-            if (e.Source is Visual v && (v == Overlay || Overlay.IsVisualAncestorOf(v))) return;
+            if (e.Source is Visual v && OnBars(v)) return;
             FullScreenRequested?.Invoke();
         };
         FullScreenButton.Click += (_, _) => FullScreenRequested?.Invoke();
@@ -100,6 +101,9 @@ public partial class PlayerView : UserControl
         DragLoopEdge(LoopStartHandle, start: true);
         DragLoopEdge(LoopEndHandle, start: false);
     }
+
+    /// <summary>On one of the bars (their buttons, the time line): not on the picture.</summary>
+    private bool OnBars(Visual v) => v == Overlay || Overlay.IsVisualAncestorOf(v) || v == TopBar || TopBar.IsVisualAncestorOf(v);
 
     // ---- the looping part on the time line ----
 
@@ -200,14 +204,17 @@ public partial class PlayerView : UserControl
         return picture * zoom <= room ? room * (1 - zoom) / 2 : Math.Clamp(pan, room - edge - picture * zoom, -edge);
     }
 
-    /// <summary>In a panel: the controls always show and there is no close button.</summary>
+    /// <summary>
+    /// In a panel: the playing controls always show; what is done with the photo or video (who is who, turning,
+    /// the bucket, full screen) is on the ribbon's Photo or Video tab instead of a bar over the picture.
+    /// </summary>
     public bool Docked
     {
         get => _docked;
         set
         {
             _docked = value;
-            CloseButton.IsVisible = !value;
+            TopBar.IsVisible = !value;
             ShowOverlay();
         }
     }
@@ -415,6 +422,7 @@ public partial class PlayerView : UserControl
     public void ShowOverlay()
     {
         Overlay.Opacity = 1;
+        TopBar.Opacity = 1;
         Root.Cursor = Cursor.Default;
         _hideOverlay.Stop();
         if (!Docked) _hideOverlay.Start();

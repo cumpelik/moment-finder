@@ -1,36 +1,22 @@
 using Avalonia.Controls;
-using Avalonia.Interactivity;
 using Avalonia.Threading;
 using MomentFinder.App.ViewModels;
 
 namespace MomentFinder.App.Views;
 
-/// <summary>What MomentFinder does in the background: now, next (each with its own Pause) and before.</summary>
-public partial class ActivityPanel : UserControl, IOverlayPanel
+/// <summary>
+/// What MomentFinder does in the background: now, next (each with its own Pause) and before. A page in place of the
+/// photos, chosen on the left like Who is this; it reads often only while it is shown (MainViewModel says Watch).
+/// </summary>
+public partial class ActivityPanel : UserControl
 {
     public ActivityPanel() => InitializeComponent();
 
-    public event Action? Closed;
-    private bool _closed;
-    private readonly ActivityViewModel? _vm;
+    public ActivityPanel(ActivityViewModel vm) : this() => DataContext = vm;
 
-    /// <param name="jobs">Opened for the uploads and changes in the cloud (Show, See why): their list is brought into sight.</param>
-    public ActivityPanel(ActivityViewModel vm, bool jobs = false) : this()
-    {
-        _vm = vm;
-        DataContext = vm;
-        vm.Watch(true);
-        _ = vm.Jobs.ReloadAsync();
-        if (jobs) Dispatcher.UIThread.Post(() => JobsSection.BringIntoView(), DispatcherPriority.Loaded);
-    }
+    /// <summary>Opened for the uploads and changes in the cloud (Show, See why): their list is brought into sight.</summary>
+    public void ShowJobs() => Dispatcher.UIThread.Post(() => JobsSection.BringIntoView(), DispatcherPriority.Loaded);
 
-    public void Close()
-    {
-        if (_closed) return;
-        _closed = true;
-        _vm?.Watch(false);
-        Closed?.Invoke();
-    }
-
-    private void OnClose(object? sender, RoutedEventArgs e) => Close();
+    /// <summary>Opened for everything: from the top.</summary>
+    public void ShowTop() => Scroll.Offset = default;
 }

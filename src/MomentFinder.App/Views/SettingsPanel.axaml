@@ -36,25 +36,7 @@
         </Border>
     <ScrollViewer>
         <StackPanel Margin="24,24,24,16" Spacing="16">
-            <!-- Viewing -->
-            <Border Classes="card" Padding="18">
-                <StackPanel Spacing="12">
-                    <TextBlock Classes="section" Text="Playing" />
-                    <Grid ColumnDefinitions="300,*" RowDefinitions="Auto,Auto" RowSpacing="14">
-                        <TextBlock Classes="label" Text="A photo in Play all and Shuffle shows for" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                            <NumericUpDown Value="{Binding SlideSeconds}" Minimum="1" Maximum="60" Increment="1" FormatString="0" Width="130" />
-                            <TextBlock Classes="label" Text="seconds" />
-                        </StackPanel>
-                        <TextBlock Grid.Row="1" Classes="label" Text="Who is who in a playing video" VerticalAlignment="Top" Margin="0,6,0,0" />
-                        <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
-                            <RadioButton GroupName="boxes" IsChecked="{Binding BoxesWhilePlaying}" Content="The boxes follow the people" />
-                            <RadioButton GroupName="boxes" IsChecked="{Binding BoxesOnlyPaused}" Content="Boxes only when the video is paused" />
-                        </StackPanel>
-                    </Grid>
-                </StackPanel>
-            </Border>
-
+            <!-- How photos and videos play is on the ribbon's Play tab -->
             <StackPanel x:Name="CloudPanel" x:DataType="vm:LibraryCloudViewModel" Spacing="16">
                 <!-- The library in a cloud -->
                 <Border Classes="card" Padding="18">

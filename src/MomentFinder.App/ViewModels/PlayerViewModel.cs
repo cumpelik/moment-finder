@@ -146,7 +146,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     /// <summary>"Greta: 2 / 3" while only the moments of a video play.</summary>
     [ObservableProperty] private string _momentText = "";
     [ObservableProperty] private Bitmap? _photo;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowMomentChoices))] private bool _isVideo;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowMomentChoices), nameof(IsStudyShown))] private bool _isVideo;
     [ObservableProperty] private string _title = "";
     [ObservableProperty] private string _detail = "";
     [ObservableProperty] private string _positionText = "";
@@ -1081,6 +1081,9 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     [ObservableProperty, NotifyPropertyChangedFor(nameof(RateText), nameof(IsSlowOrFast))] private double _rate = 1;
     /// <summary>The video (or the person's moments in it) plays again and again.</summary>
     [ObservableProperty] private bool _loop;
+    /// <summary>The row for looking at a movement is open: frame by frame and the loop of one part.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsStudyShown))] private bool _study;
+    public bool IsStudyShown => Study && IsVideo;
 
     public string RateText => Rate.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "\u00d7";
     public bool IsSlowOrFast => Rate != 1;

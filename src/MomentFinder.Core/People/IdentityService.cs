@@ -180,8 +180,13 @@ public sealed class IdentityService
             ClusterFigures(bodies);
 
             var changed = all.Where(d => !d.Confirmed && Snapshot(d) != before[d.Id]).ToList();
-            say?.Invoke($"Saving {changed.Count:N0} changed names and guesses");
-            _repo.SaveAssignments(changed);
+            // Nothing changed: nothing is written. An empty save still waited for the library's write lock (other
+            // work holding it), while it said "Saving 0 changed names".
+            if (changed.Count > 0)
+            {
+                say?.Invoke(changed.Count == 1 ? "Saving 1 changed name or guess" : $"Saving {changed.Count:N0} changed names and guesses");
+                _repo.SaveAssignments(changed);
+            }
             lock (_gained)
                 foreach (var d in changed.Where(d => d.PersonId != null))
                     Reached(d, before[d.Id].Item1, before[d.Id].Item2);

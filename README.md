@@ -9,7 +9,7 @@ A photo and video browser that finds the moment you are looking for: by what is 
 in it. The AI runs on your own computer (the models are downloaded once, then it works offline).
 Windows, Linux and macOS.
 
-![A search for "skier 2024": the found photos, one of them open with the people in it named](docs/images/people.jpg)
+![A search for "skier 2024": the found photos, one of them open below them with the people in it named](docs/images/people.jpg)
 
 ## What it does
 
@@ -36,7 +36,7 @@ Windows, Linux and macOS.
 - **One library for the family**: several computers share the names, the people and the buckets.
   One recovery string brings the library to a new computer.
 
-![All photos grouped by folder, with the sources, buckets and people in the left panel](docs/images/folders.jpg)
+![A folder of a source opened on the left, its photos shown, the ribbon with what can be done above them](docs/images/folders.jpg)
 
 Each of these in detail: [How MomentFinder works](docs/details.md).
 

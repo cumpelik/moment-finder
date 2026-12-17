@@ -12,12 +12,25 @@
 
     <Window.Styles>
         <!-- A clicked button or choice must not keep the keyboard: Space, arrows and Enter belong to the photos -->
-        <Style Selector="Button, ToggleButton, ComboBox">
+        <Style Selector="Button, ToggleButton, ComboBox, TabItem, CheckBox, RadioButton">
             <Setter Property="Focusable" Value="False" />
         </Style>
     </Window.Styles>
 
     <Window.Resources>
+        <!-- Read-only of a folder: the buttons of the state it is in (the same as its right click menu) -->
+        <DataTemplate x:Key="ReadOnlyButtons" DataType="vm:SidebarEntry">
+            <StackPanel Orientation="Horizontal">
+                <views:RibbonButton Icon="LockOutline" Text="Make read-only..." Click="OnMakeReadOnly" IsVisible="{Binding CanMakeReadOnly}"
+                                    ToolTip.Tip="Nothing in it can be deleted, moved or added from MomentFinder, and it cannot be removed from the library, until read-only is turned off with a password" />
+                <views:RibbonButton Icon="LockOpenVariantOutline" Text="Turn read-only off..." Click="OnTurnReadOnlyOff" IsVisible="{Binding IsLocked}"
+                                    ToolTip.Tip="Asks for the password; it is read-only again when you turn it on or start MomentFinder again" />
+                <views:RibbonButton Icon="LockOutline" Text="Read-only again" Click="OnTurnReadOnlyOn" IsVisible="{Binding IsTurnedOff}"
+                                    ToolTip.Tip="Nothing in it changes from MomentFinder again" />
+                <views:RibbonButton Icon="LockRemoveOutline" Text="Not read-only any more..." Click="OnUnprotect" IsVisible="{Binding IsTurnedOff}"
+                                    ToolTip.Tip="Read-only for good off: the password is not asked any more" />
+            </StackPanel>
+        </DataTemplate>
         <!-- A group's title in the grid; a long one is cut, the whole is in its tooltip -->
         <DataTemplate x:Key="GroupTitleTemplate" DataType="vm:TileGroup">
             <TextBlock VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" Margin="2,0,0,0">
@@ -107,8 +120,6 @@
                         </Border>
                     </Grid>
                 </Button>
-                <TextBlock Grid.Column="2" Classes="muted small" Text="{Binding ModelText}" VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis" Margin="10,0" IsVisible="{Binding !CanDownloadModel}" />
             </Grid>
         </Border>
 
@@ -133,13 +144,18 @@
                         </Grid>
                     </DataTemplate>
                     <DataTemplate DataType="vm:SidebarEntry">
-                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" Background="Transparent" ToolTip.Tip="{Binding ToolTip}">
+                        <!-- A source opens its folders under it like a file manager (the arrow); a folder is chosen like the source -->
+                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" Background="Transparent" ToolTip.Tip="{Binding ToolTip}" Margin="{Binding Indent}">
                             <Grid.ContextMenu>
                                 <ContextMenu IsVisible="{Binding HasMenu}">
                                     <MenuItem Header="Rename..." Click="OnRenameEntry" IsVisible="{Binding CanRename}" />
+                                    <MenuItem Header="Upload" Click="OnHereUpload" IsVisible="{Binding CanUpload}" />
+                                    <MenuItem Header="New folder..." Click="OnTreeNewFolder" IsVisible="{Binding CanUpload}" />
+                                    <MenuItem Header="Move folder..." Click="OnTreeMoveFolder" IsVisible="{Binding CanChangeFolder}" />
+                                    <MenuItem Header="Rename folder..." Click="OnTreeRenameFolder" IsVisible="{Binding CanChangeFolder}" />
+                                    <MenuItem Header="Delete folder..." Click="OnTreeDeleteFolder" IsVisible="{Binding CanChangeFolder}" />
                                     <MenuItem Header="Scan again" Click="OnRescanEntry" IsVisible="{Binding CanRescan}" />
-                                    <MenuItem Header="Cloud settings..." Click="OnSourceCloud" IsVisible="{Binding HasCloudButton}" />
-                                    <MenuItem Header="Show Upload panel" Click="OnHereUpload" IsVisible="{Binding CanUpload}" />
+                                    <MenuItem Header="Backup and cloud..." Click="OnSourceCloud" IsVisible="{Binding HasCloudButton}" />
                                     <MenuItem Header="Locate folder..." Click="OnLocateEntry" IsVisible="{Binding IsAway}" />
                                     <MenuItem Header="Make read-only..." Click="OnMakeReadOnly" IsVisible="{Binding CanMakeReadOnly}"
                                               ToolTip.Tip="Nothing in it can be deleted, moved or added from MomentFinder, and it cannot be removed from the library, until read-only is turned off with a password" />
@@ -150,22 +166,32 @@
                                     <MenuItem Header="{Binding RemoveText}" Click="OnRemoveEntry" IsVisible="{Binding CanRemove}" />
                                 </ContextMenu>
                             </Grid.ContextMenu>
-                            <mi:MaterialIcon Kind="{Binding Icon}" Margin="0,0,8,0" Classes.task="{Binding IsTask}" />
-                            <DockPanel Grid.Column="1">
+                            <!-- Before the icon, inside the row: a source's icon moves a little right for it -->
+                            <Panel Width="16" Margin="-6,0,2,0" IsVisible="{Binding IsFolderRow}">
+                                <Button Classes="icon folderarrow" Click="OnToggleFolders" IsVisible="{Binding HasFolders}" Padding="0"
+                                        ToolTip.Tip="Its folders: open or close them here">
+                                    <Panel>
+                                        <mi:MaterialIcon Kind="ChevronRight" IsVisible="{Binding !IsOpen}" />
+                                        <mi:MaterialIcon Kind="ChevronDown" IsVisible="{Binding IsOpen}" />
+                                    </Panel>
+                                </Button>
+                            </Panel>
+                            <mi:MaterialIcon Grid.Column="1" Kind="{Binding Icon}" Margin="0,0,8,0" Classes.task="{Binding IsTask}" />
+                            <DockPanel Grid.Column="2">
                                 <mi:MaterialIcon DockPanel.Dock="Right" Kind="LockOutline" Width="13" Height="13" Margin="4,0,0,0" Opacity="0.6"
-                                                 IsVisible="{Binding IsLocked}" ToolTip.Tip="Read-only: right click to turn it off (with the password)" />
+                                                 IsVisible="{Binding IsLocked}" ToolTip.Tip="Read-only: turn it off on the folder's tab above the photos, or with a right click (with the password)" />
                                 <mi:MaterialIcon DockPanel.Dock="Right" Kind="LockOpenVariantOutline" Width="13" Height="13" Margin="4,0,0,0" Foreground="#F59E0B"
                                                  IsVisible="{Binding IsTurnedOff}" ToolTip.Tip="Read-only is turned off until you turn it on or start MomentFinder again" />
                                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </DockPanel>
-                            <TextBlock Grid.Column="2" Classes="muted small" Text="{Binding Count}" VerticalAlignment="Center" Margin="6,0,0,0"
+                            <TextBlock Grid.Column="3" Classes="muted small" Text="{Binding Count}" VerticalAlignment="Center" Margin="6,0,0,0"
                                        IsVisible="{Binding HasPlainCount}" />
-                            <Border Grid.Column="2" Classes="countbadge" Margin="6,0,0,0" IsVisible="{Binding HasBadge}">
+                            <Border Grid.Column="3" Classes="countbadge" Margin="6,0,0,0" IsVisible="{Binding HasBadge}">
                                 <TextBlock Classes="small" Text="{Binding Count}" />
                             </Border>
-                            <TextBlock Grid.Column="2" Classes="muted small" Text="{Binding Progress.Text}" VerticalAlignment="Center"
+                            <TextBlock Grid.Column="3" Classes="muted small" Text="{Binding Progress.Text}" VerticalAlignment="Center"
                                        Margin="6,0,0,0" IsVisible="{Binding HasProgress}" />
-                            <Button Grid.Column="3" Classes="icon sourcecloud" Click="OnSourceCloud" IsVisible="{Binding HasCloudButton}"
+                            <Button Grid.Column="4" Classes="icon sourcecloud" Click="OnSourceCloud" IsVisible="{Binding HasCloudButton}"
                                     ToolTip.Tip="{Binding CloudTip}" Margin="4,0,0,0">
                                 <mi:MaterialIcon Kind="{Binding CloudIcon}" Classes.attention="{Binding CloudAttention}"
                                                  Classes.done="{Binding CloudDone}" Classes.idle="{Binding CloudIdle}" />
@@ -195,11 +221,10 @@
         <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Width="4" ResizeDirection="Columns" Background="Transparent"
                       IsVisible="{Binding SidebarVisible}" />
 
-        <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*">
-            <!-- Toolbar -->
-            <Border Grid.Row="0" Background="{DynamicResource ToolbarBackgroundBrush}" Padding="10,8"
-                    BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
-                <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+        <Grid Grid.Column="2" RowDefinitions="Auto,Auto,Auto,*">
+            <!-- Up top what is looked for: the search and the time span. What can be done is in the ribbon under it. -->
+            <Border Grid.Row="0" Background="{DynamicResource ToolbarBackgroundBrush}" Padding="10,8,10,4">
+                <Grid ColumnDefinitions="*,Auto,Auto">
                     <DockPanel Grid.Column="0">
                     <!-- Only while the left panel is hidden, at the edge it comes back from: it is hidden with the button on its own edge -->
                     <Button DockPanel.Dock="Left" Classes="toolbar" Command="{Binding ToggleSidebarCommand}" Margin="-4,0,8,0" VerticalAlignment="Center"
@@ -286,40 +311,8 @@
                     </Button>
                     </Grid>
                     </DockPanel>
-                    <Button Grid.Column="1" Classes="toolbar" Command="{Binding PlayAllCommand}" Margin="12,0,0,0"
-                            ToolTip.Tip="Play all (P): the selection, or the whole result">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <mi:MaterialIcon Kind="PlayCircleOutline" />
-                            <TextBlock Text="Play all" />
-                        </StackPanel>
-                    </Button>
-                    <Button Grid.Column="2" Classes="toolbar" Command="{Binding ShuffleCommand}" ToolTip.Tip="Shuffle (S)">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <mi:MaterialIcon Kind="ShuffleVariant" />
-                            <TextBlock Text="Shuffle" />
-                        </StackPanel>
-                    </Button>
-                    <Rectangle Grid.Column="4" Width="1" Height="24" Fill="{DynamicResource AppBorderBrush}" Margin="10,0" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <Button Classes="toolbar" Command="{Binding AddSelectionToBucketCommand}" VerticalAlignment="Center"
-                                ToolTip.Tip="Put the selected photos into a bucket (B), for example for a photo book">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <mi:MaterialIcon Kind="BasketPlusOutline" />
-                                <TextBlock Text="Add to bucket" />
-                            </StackPanel>
-                        </Button>
-                        <ComboBox ItemsSource="{Binding Buckets}" SelectedItem="{Binding ActiveBucket}" MinWidth="140"
-                                  VerticalAlignment="Center" IsVisible="{Binding HasBuckets}"
-                                  ToolTip.Tip="The bucket that Add to bucket and B put the photos into">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate DataType="b:Bucket">
-                                    <TextBlock Text="{Binding Name}" />
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                    </StackPanel>
                     <!-- Getting started step by step while steps are left, then the everyday tasks: Show me goes to the place -->
-                    <Button Grid.Column="6" Classes="toolbar" Classes.accent="{Binding GuideStepsLeft}" Click="OnOpenGuide" Margin="8,0,0,0"
+                    <Button Grid.Column="1" Classes="toolbar" Classes.accent="{Binding GuideStepsLeft}" Click="OnOpenGuide" Margin="8,0,0,0"
                             VerticalAlignment="Center" ToolTip.Tip="What to do first, and how to do the rest: Show me goes to the place">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <mi:MaterialIcon Kind="SignDirection" />
@@ -327,8 +320,8 @@
                         </StackPanel>
                     </Button>
                     <!-- The last one: everything that is set once -->
-                    <Button Grid.Column="7" Classes="toolbar" Click="OnOpenSettings" Margin="8,0,0,0" VerticalAlignment="Center"
-                            ToolTip.Tip="Settings: playing, the library in a cloud, the recovery string">
+                    <Button Grid.Column="2" Classes="toolbar" Click="OnOpenSettings" Margin="8,0,0,0" VerticalAlignment="Center"
+                            ToolTip.Tip="Settings: the library in a cloud, the recovery string, this computer joining a library">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <mi:MaterialIcon Kind="CogOutline" />
                             <TextBlock Text="Settings" />
@@ -337,189 +330,691 @@
                 </Grid>
             </Border>
 
-            <StackPanel Grid.Row="1">
-            <!-- What to do at the place the guide's Show me went to: until it is closed -->
-            <Border Classes="card" Margin="12,10,12,0" Padding="14,10" IsVisible="{Binding HasGuideText}">
-                <Grid ColumnDefinitions="Auto,*,Auto">
-                    <mi:MaterialIcon Kind="SignDirection" Width="22" Height="22" Margin="0,0,10,0" Foreground="{DynamicResource SelectionBrush}" />
-                    <TextBlock Grid.Column="1" Text="{Binding GuideText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                    <Button Grid.Column="2" Classes="icon" Command="{Binding CloseGuideTextCommand}" Margin="12,0,0,0" VerticalAlignment="Top"
-                            ToolTip.Tip="Got it">
-                        <mi:MaterialIcon Kind="Close" />
-                    </Button>
-                </Grid>
-            </Border>
-            <!-- Until the AI models are installed: what they bring and the download -->
-            <Border Classes="card" Margin="12,10,12,0" Padding="14,12" IsVisible="{Binding CanDownloadModel}">
-                <Grid ColumnDefinitions="Auto,*,Auto">
-                    <mi:MaterialIcon Kind="CreationOutline" Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,12,0"
-                                     Foreground="{DynamicResource SelectionBrush}" />
-                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding AiSetupTitle}" FontSize="15" FontWeight="SemiBold" />
-                        <TextBlock Classes="muted" Text="{Binding AiSetupText}" TextWrapping="Wrap" />
-                        <ProgressBar Value="{Binding DownloadProgress}" IsVisible="{Binding IsDownloadingModel}" Margin="0,6,0,0" />
-                        <TextBlock Classes="muted small" Text="{Binding DownloadText}" IsVisible="{Binding DownloadText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    </StackPanel>
-                    <Button x:Name="DownloadButton" Grid.Column="2" Command="{Binding DownloadModelCommand}" VerticalAlignment="Top" Margin="16,10,0,0"
-                            Classes.accent="{Binding !IsDownloadingModel}" MinWidth="170" HorizontalContentAlignment="Center">
-                        <Panel>
-                            <TextBlock Text="Download AI models" IsVisible="{Binding !IsDownloadingModel}" />
-                            <TextBlock Text="Stop" IsVisible="{Binding IsDownloadingModel}" />
-                        </Panel>
-                    </Button>
-                </Grid>
-            </Border>
+            <!-- The ribbon: every action is a button with its name, in tabs. The orange tabs belong to what is chosen
+                 on the left (a folder, a bucket, a person) and to what the panel shows (a photo, a video); a right
+                 click offers the same actions under the same names. -->
+            <Panel Grid.Row="1" Background="{DynamicResource ToolbarBackgroundBrush}">
+                <TabControl x:Name="Ribbon" Classes="ribbon">
+                    <TabItem Header="Home">
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Play" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="PlayCircleOutline" Text="Play all" Command="{Binding PlayAllCommand}"
+                                                                ToolTip.Tip="Play all (P): the selection, or the whole result" />
+                                            <views:RibbonButton Icon="ShuffleVariant" Text="Shuffle" Command="{Binding ShuffleCommand}" ToolTip.Tip="Shuffle (S)" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Bucket" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="BasketPlusOutline" Text="Add to bucket" Command="{Binding AddSelectionToBucketCommand}"
+                                                                ToolTip.Tip="Put the selected photos into the bucket chosen beside it (B), for example for a photo book" />
+                                            <StackPanel VerticalAlignment="Top" Spacing="2" Margin="4,4,4,0" IsVisible="{Binding HasBuckets}">
+                                                <TextBlock Classes="muted small" Text="into" />
+                                                <ComboBox ItemsSource="{Binding Buckets}" SelectedItem="{Binding ActiveBucket}" MinWidth="150"
+                                                          ToolTip.Tip="The bucket that Add to bucket and B put the photos into">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate DataType="b:Bucket">
+                                                            <TextBlock Text="{Binding Name}" />
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                            </StackPanel>
+                                            <views:RibbonButton Icon="PlusBoxOutline" Text="New bucket" Click="OnNewBucket" ToolTip.Tip="A new bucket, for example for a photo book" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <!-- The main actions of what is chosen on the left; all of them are on its own tab -->
+                                <Border x:Name="HomeCloudGroup" Classes="rgroup context" IsVisible="{Binding IsCloudFolderTab}">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="This cloud folder" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonToggle Icon="CloudUploadOutline" Text="Upload" IsChecked="{Binding UploadPanel}"
+                                                                ToolTip.Tip="Put photos and videos into this folder in the cloud: this computer's files (or another storage's) show on the right, and you drag them onto a folder on the left or onto the photos" />
+                                            <views:RibbonButton Icon="FolderPlusOutline" Text="New folder..." Click="OnTreeNewFolder"
+                                                                ToolTip.Tip="A new folder in the folder shown; it is made in the cloud with the first file put into it" />
+                                            <views:RibbonButton Icon="FolderMoveOutline" Text="Move..." Click="OnMoveSelection"
+                                                                ToolTip.Tip="Move the selected photos and videos to another folder in the cloud" />
+                                            <views:RibbonButton Icon="TrashCanOutline" Text="Delete..." Click="OnDeleteSelection"
+                                                                ToolTip.Tip="Delete the selected photos and videos from the cloud, for good (Delete)" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context" IsVisible="{Binding IsFolderTab}">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="This folder" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="Refresh" Text="Scan again" Click="OnRescanEntry" IsVisible="{Binding CurrentScope.CanRescan, FallbackValue=False}"
+                                                                ToolTip.Tip="Read the folder again now: new, moved and deleted files" />
+                                            <views:RibbonButton Icon="CloudSyncOutline" Text="Backup and cloud..." Click="OnSourceCloud"
+                                                                ToolTip.Tip="{Binding CurrentScope.CloudTip, FallbackValue=''}" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context" IsVisible="{Binding IsBucketScope}">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="This bucket" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="BasketMinusOutline" Text="Remove from bucket" Command="{Binding RemoveSelectionFromBucketCommand}"
+                                                                ToolTip.Tip="Take the selection out of this bucket (Delete); the files stay" />
+                                            <views:RibbonButton Icon="FolderArrowRightOutline" Text="Copy to folder..." Click="OnExportBucket"
+                                                                ToolTip.Tip="Copy the originals to a folder, numbered in the bucket order" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context" IsVisible="{Binding IsPersonScope}">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="{Binding CurrentScope.Name, FallbackValue=''}" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonToggle Icon="FaceRecognition" Text="Faces and figures" IsChecked="{Binding ShowPersonFaces}"
+                                                                ToolTip.Tip="The faces and figures recognized as this person: check and correct them" />
+                                            <views:RibbonButton Icon="PencilOutline" Text="Rename..." Click="OnRenameEntry" ToolTip.Tip="Another name for this person" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
 
-            <!-- Result line; a bucket gets its own actions -->
-            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="12,8,12,4" IsVisible="{Binding !IsPeopleScreen}">
-                <!-- Reading or grouping the results takes longer than a moment: said in place of their count -->
-                <TextBlock Classes="muted" Text="{Binding ResultSummary}" VerticalAlignment="Center" TextWrapping="Wrap"
-                           IsVisible="{Binding !ResultsLoading}" />
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" IsVisible="{Binding ResultsLoading}">
-                    <TextBlock Classes="muted" Text="Loading..." VerticalAlignment="Center" />
-                    <ProgressBar IsIndeterminate="True" Width="160" VerticalAlignment="Center" />
-                </StackPanel>
-                <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" IsVisible="{Binding IsPersonScope}">
-                    <ToggleButton IsChecked="{Binding ShowPersonFaces}" ToolTip.Tip="The faces and figures recognized as this person: check and correct them">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <mi:MaterialIcon Kind="FaceRecognition" />
-                            <TextBlock Text="Faces" />
-                        </StackPanel>
-                    </ToggleButton>
-                </StackPanel>
-                <!-- How the results look -->
-                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" IsVisible="{Binding IsGridMode}">
-                    <!-- With the upload panel the photos stay by folder, as a tree: that is where things are dropped -->
-                    <ComboBox ItemsSource="{Binding GroupOptions}" SelectedItem="{Binding GroupBy}" MinWidth="130" VerticalAlignment="Center"
-                              IsEnabled="{Binding !UploadPanel}" ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding GroupTip}" />
-                    <ToggleButton IsChecked="{Binding GroupTree}" IsVisible="{Binding IsGrouped}" VerticalAlignment="Center"
-                                  IsEnabled="{Binding !UploadPanel}" ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding TreeTip}">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <mi:MaterialIcon Kind="FileTree" />
-                            <TextBlock Text="Tree" />
-                        </StackPanel>
-                    </ToggleButton>
-                    <!-- Where a clicked photo or video shows -->
-                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="6,0,0,0">
-                        <Button Classes="segment" Classes.selected="{Binding IsPreviewWindow}" Command="{Binding SetPreviewModeCommand}"
-                                CommandParameter="{x:Static vm:PreviewMode.Window}" ToolTip.Tip="A click opens the photo or video full screen">
-                            <mi:MaterialIcon Kind="Fullscreen" />
-                        </Button>
-                        <Button Classes="segment" Classes.selected="{Binding IsPreviewBelow}" Command="{Binding SetPreviewModeCommand}"
-                                CommandParameter="{x:Static vm:PreviewMode.Below}" ToolTip.Tip="A click shows the photo or video under the thumbnails">
-                            <mi:MaterialIcon Kind="DockBottom" />
-                        </Button>
-                        <Button Classes="segment" Classes.selected="{Binding IsPreviewRight}" Command="{Binding SetPreviewModeCommand}"
-                                CommandParameter="{x:Static vm:PreviewMode.Right}" ToolTip.Tip="A click shows the photo or video right of the thumbnails">
-                            <mi:MaterialIcon Kind="DockRight" />
-                        </Button>
+                    <TabItem Header="Play">
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Play" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="PlayCircleOutline" Text="Play all" Command="{Binding PlayAllCommand}"
+                                                                ToolTip.Tip="Play all (P): the selection, or the whole result" />
+                                            <views:RibbonButton Icon="ShuffleVariant" Text="Shuffle" Command="{Binding ShuffleCommand}" ToolTip.Tip="Shuffle (S)" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Slideshow" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="6,0">
+                                            <TextBlock Text="A photo shows for" VerticalAlignment="Center" />
+                                            <NumericUpDown Value="{Binding SlideSeconds}" Minimum="1" Maximum="60" Increment="1" FormatString="0" Width="110" />
+                                            <TextBlock Text="seconds" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Who is who in a playing video" />
+                                        <StackPanel Spacing="2" VerticalAlignment="Center" Margin="6,0">
+                                            <RadioButton GroupName="boxes" IsChecked="{Binding BoxesWhilePlaying}" Content="The boxes follow the people" />
+                                            <RadioButton GroupName="boxes" IsChecked="{Binding BoxesOnlyPaused}" Content="Boxes only when the video is paused" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+
+                    <TabItem Header="View">
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Group" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <StackPanel VerticalAlignment="Top" Spacing="2" Margin="4,4,4,0">
+                                                <TextBlock Classes="muted small" Text="the photos" />
+                                                <ComboBox ItemsSource="{Binding GroupOptions}" SelectedItem="{Binding GroupBy}" MinWidth="140"
+                                                          ToolTip.Tip="Show the results in groups: by day, month, year or person. The folders are on the left, under their source." />
+                                            </StackPanel>
+                                            <views:RibbonToggle Icon="FileTree" Text="Tree" IsChecked="{Binding GroupTree}" IsEnabled="{Binding CanTree}"
+                                                                ToolTip.ShowOnDisabled="True"
+                                                                ToolTip.Tip="Days, months, years or people as a tree beside the photos: they show only the chosen one" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <!-- Where a clicked photo or video shows -->
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="A click opens it" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="Fullscreen" Text="Full screen" Classes.selected="{Binding IsPreviewWindow}"
+                                                                Command="{Binding SetPreviewModeCommand}" CommandParameter="{x:Static vm:PreviewMode.Window}"
+                                                                ToolTip.Tip="A click opens the photo or video full screen" />
+                                            <views:RibbonButton Icon="DockBottom" Text="Below the photos" Classes.selected="{Binding IsPreviewBelow}"
+                                                                Command="{Binding SetPreviewModeCommand}" CommandParameter="{x:Static vm:PreviewMode.Below}"
+                                                                ToolTip.Tip="A click shows the photo or video under the thumbnails; its tools are on the Photo or Video tab" />
+                                            <views:RibbonButton Icon="DockRight" Text="Right of the photos" Classes.selected="{Binding IsPreviewRight}"
+                                                                Command="{Binding SetPreviewModeCommand}" CommandParameter="{x:Static vm:PreviewMode.Right}"
+                                                                ToolTip.Tip="A click shows the photo or video right of the thumbnails; its tools are on the Photo or Video tab" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Panels" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonToggle Icon="DockLeft" Text="Left panel" IsChecked="{Binding SidebarVisible}"
+                                                                ToolTip.Tip="The library, the sources, the buckets and the people on the left" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Selection" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="SelectAll" Text="Select all" Click="OnSelectAll" ToolTip.Tip="Select all the photos and videos shown (Ctrl+A)" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+
+                    <TabItem Header="Library">
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Add to the library" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="FolderPlusOutline" Text="Folder on this computer..." Click="OnAddSource"
+                                                                ToolTip.Tip="A folder with photos and videos on this computer (or a disk connected to it)" />
+                                            <views:RibbonButton Icon="CloudOutline" Text="Folder in the cloud..." Click="OnAddCloudFolder"
+                                                                ToolTip.Tip="A folder in a cloud storage (S3, OneDrive, Google Drive): the photos are fetched when opened" />
+                                            <views:RibbonButton Icon="ImageMultipleOutline" Text="Apple Photos" Click="OnAddApplePhotos" IsVisible="{Binding HasApplePhotos}"
+                                                                ToolTip.Tip="The originals of the Photos app on this Mac" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Buckets" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="PlusBoxOutline" Text="New bucket" Click="OnNewBucket" ToolTip.Tip="A new bucket, for example for a photo book" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Work in the background" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="PauseCircleOutline" Text="Pause all" Command="{Binding TogglePauseCommand}" IsVisible="{Binding !Activity.AllPaused}"
+                                                                ToolTip.Tip="Pause all background work: reading the folders, the analysis and the backups to the cloud" />
+                                            <views:RibbonButton Icon="PlayCircleOutline" Text="Continue all" Command="{Binding TogglePauseCommand}" IsVisible="{Binding Activity.AllPaused}"
+                                                                ToolTip.Tip="Continue all background work" />
+                                            <views:RibbonButton Icon="FormatListBulleted" Text="What is going on" Click="OnShowActivity"
+                                                                ToolTip.Tip="Everything MomentFinder does in the background: what runs now, what comes next and what was done" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="AI" />
+                                        <Panel>
+                                            <views:RibbonButton Icon="CreationOutline" Text="Download AI models" Command="{Binding DownloadModelCommand}" IsVisible="{Binding CanDownloadModel}"
+                                                                ToolTip.Tip="{Binding AiSetupText}" />
+                                            <TextBlock Classes="muted small" Text="{Binding ModelText}" TextWrapping="Wrap" MaxWidth="190" VerticalAlignment="Center" Margin="6,0"
+                                                       IsVisible="{Binding !CanDownloadModel}" />
+                                        </Panel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="The library elsewhere" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="CloudSyncOutline" Text="Library in a cloud..." Click="OnOpenSettings"
+                                                                ToolTip.Tip="Keep the library in a cloud, get its recovery string, share it with the family" />
+                                            <views:RibbonButton Icon="MonitorMultiple" Text="From another computer..." Click="OnCopyLibraryHere"
+                                                                ToolTip.Tip="With the recovery string of the computer that has it: its names, people, buckets and folders come here" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+
+                    <!-- The tabs of what is chosen on the left -->
+                    <TabItem x:Name="FolderTab" Classes="context" IsVisible="{Binding IsFolderTab}">
+                        <TabItem.Header>
+                            <TextBlock Classes="contexttab" Text="{Binding ScopeTabTitle}" />
+                        </TabItem.Header>
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup context" IsVisible="{Binding !CurrentScope.IsSubfolder, FallbackValue=False}">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Folder" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="Refresh" Text="Scan again" Click="OnRescanEntry" IsVisible="{Binding CurrentScope.CanRescan, FallbackValue=False}"
+                                                                ToolTip.Tip="Read the folder again now: new, moved and deleted files" />
+                                            <views:RibbonButton Icon="FolderSearchOutline" Text="Locate folder..." Click="OnLocateEntry" IsVisible="{Binding CurrentScope.IsAway, FallbackValue=False}"
+                                                                ToolTip.Tip="The folder is not where it was: say where it is now" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Cloud" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="CloudSyncOutline" Text="Backup and cloud..." Click="OnSourceCloud"
+                                                                ToolTip.Tip="{Binding CurrentScope.CloudTip, FallbackValue=''}" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context" IsVisible="{Binding CurrentScope.CanRescan, FallbackValue=False}">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Read-only" />
+                                        <ContentControl Content="{Binding CurrentScope}" ContentTemplate="{StaticResource ReadOnlyButtons}" />
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context" IsVisible="{Binding CurrentScope.CanRemove, FallbackValue=False}">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Library" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="FolderRemoveOutline" Text="Remove from library..." Click="OnRemoveEntry"
+                                                                ToolTip.Tip="The folder leaves the library; the files on the disk stay untouched" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+
+                    <TabItem x:Name="CloudFolderTab" Classes="context" IsVisible="{Binding IsCloudFolderTab}">
+                        <TabItem.Header>
+                            <TextBlock Classes="contexttab" Text="{Binding ScopeTabTitle}" />
+                        </TabItem.Header>
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Put in" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonToggle Icon="CloudUploadOutline" Text="Upload" IsChecked="{Binding UploadPanel}"
+                                                                ToolTip.Tip="Put photos and videos into this folder in the cloud: this computer's files (or another storage's) show on the right, and you drag them onto a folder on the left or onto the photos" />
+                                            <views:RibbonButton Icon="FolderPlusOutline" Text="New folder..." Click="OnTreeNewFolder"
+                                                                ToolTip.Tip="A new folder in the folder shown; it is made in the cloud with the first file put into it" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Selected photos" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="FolderMoveOutline" Text="Move..." Click="OnMoveSelection"
+                                                                ToolTip.Tip="Move the selected photos and videos to another folder in the cloud" />
+                                            <views:RibbonButton Icon="TrashCanOutline" Text="Delete..." Click="OnDeleteSelection"
+                                                                ToolTip.Tip="Delete the selected photos and videos from the cloud, for good (Delete)" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="This folder" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="FolderMoveOutline" Text="Move folder..." Click="OnTreeMoveFolder" IsEnabled="{Binding CurrentScope.CanChangeFolder, FallbackValue=False}"
+                                                                ToolTip.ShowOnDisabled="True" ToolTip.Tip="Move the folder chosen on the left into another one (open the arrow at the source for its folders)" />
+                                            <views:RibbonButton Icon="FolderEditOutline" Text="Rename folder..." Click="OnTreeRenameFolder" IsEnabled="{Binding CurrentScope.CanChangeFolder, FallbackValue=False}"
+                                                                ToolTip.ShowOnDisabled="True" ToolTip.Tip="Rename the folder chosen on the left (open the arrow at the source for its folders)" />
+                                            <views:RibbonButton Icon="FolderRemoveOutline" Text="Delete folder..." Click="OnTreeDeleteFolder" IsEnabled="{Binding CurrentScope.CanChangeFolder, FallbackValue=False}"
+                                                                ToolTip.ShowOnDisabled="True" ToolTip.Tip="Delete the folder chosen on the left from the cloud, with everything in it" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="This source" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="Refresh" Text="Scan again" Click="OnRescanEntry"
+                                                                ToolTip.Tip="Read the folder again now: new, moved and deleted files" />
+                                            <views:RibbonButton Icon="CloudSyncOutline" Text="Cloud..." Click="OnSourceCloud"
+                                                                ToolTip.Tip="{Binding CurrentScope.CloudTip, FallbackValue=''}" />
+                                            <ContentControl Content="{Binding CurrentScope}" ContentTemplate="{StaticResource ReadOnlyButtons}" />
+                                            <views:RibbonButton Icon="FolderRemoveOutline" Text="Remove from library..." Click="OnRemoveEntry"
+                                                                IsVisible="{Binding CurrentScope.CanRemove, FallbackValue=False}"
+                                                                ToolTip.Tip="The folder leaves the library here; the files in the cloud stay" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+
+                    <TabItem x:Name="BucketTab" Classes="context" IsVisible="{Binding IsBucketScope}">
+                        <TabItem.Header>
+                            <TextBlock Classes="contexttab" Text="{Binding ScopeTabTitle}" />
+                        </TabItem.Header>
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Selected photos" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="BasketMinusOutline" Text="Remove from bucket" Command="{Binding RemoveSelectionFromBucketCommand}"
+                                                                ToolTip.Tip="Take the selection out of this bucket (Delete); the files stay" />
+                                            <views:RibbonButton Icon="ArrowLeft" Text="Earlier" Click="OnBucketEarlier" ToolTip.Tip="One place earlier in the bucket's order (Ctrl+Left)" />
+                                            <views:RibbonButton Icon="ArrowRight" Text="Later" Click="OnBucketLater" ToolTip.Tip="One place later in the bucket's order (Ctrl+Right)" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Out" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="FolderArrowRightOutline" Text="Copy to folder..." Click="OnExportBucket"
+                                                                ToolTip.Tip="Copy the originals to a folder, numbered in the bucket order" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Bucket" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="PencilOutline" Text="Rename..." Click="OnRenameEntry" ToolTip.Tip="Another name for this bucket" />
+                                            <views:RibbonButton Icon="TrashCanOutline" Text="Delete bucket..." Click="OnRemoveEntry" ToolTip.Tip="Only the bucket goes away, the photos and videos stay" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+
+                    <TabItem x:Name="PersonTab" Classes="context" IsVisible="{Binding IsPersonScope}">
+                        <TabItem.Header>
+                            <TextBlock Classes="contexttab" Text="{Binding ScopeTabTitle}" />
+                        </TabItem.Header>
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Check the faces and figures" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonToggle Icon="FaceRecognition" Text="Faces and figures" IsChecked="{Binding ShowPersonFaces}"
+                                                                ToolTip.Tip="The faces and figures recognized as this person: check and correct them" />
+                                            <views:RibbonButton Icon="Check" Text="Confirm" Command="{Binding People.ConfirmSelectedCommand}" IsEnabled="{Binding ShowPersonFaces}"
+                                                                ToolTip.ShowOnDisabled="True" ToolTip.Tip="The selected pictures are this person (Faces and figures first)" />
+                                            <views:RibbonButton Icon="Close" Text="{Binding NotThisPersonText}" Command="{Binding People.RejectSelectedCommand}" IsEnabled="{Binding ShowPersonFaces}"
+                                                                ToolTip.ShowOnDisabled="True" ToolTip.Tip="The selected pictures are not this person (Delete)" />
+                                            <views:RibbonButton Icon="AccountQuestionOutline" Text="Someone else..." Click="OnFacesSomeoneElse" IsEnabled="{Binding ShowPersonFaces}"
+                                                                ToolTip.ShowOnDisabled="True" ToolTip.Tip="The selected pictures are another person: say who" />
+                                            <views:RibbonButton Icon="AccountBoxOutline" Text="Use as picture" Command="{Binding People.SetCoverCommand}" IsEnabled="{Binding ShowPersonFaces}"
+                                                                ToolTip.ShowOnDisabled="True" ToolTip.Tip="The selected face becomes this person's picture" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Person" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="PencilOutline" Text="Rename..." Click="OnRenameEntry" ToolTip.Tip="Another name for this person" />
+                                            <views:RibbonButton Icon="AccountRemoveOutline" Text="Forget..." Click="OnRemoveEntry" ToolTip.Tip="Their faces become unnamed again; the photos stay" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+
+                    <TabItem x:Name="WhoTab" Classes="context" IsVisible="{Binding IsGroupsMode}">
+                        <TabItem.Header>
+                            <TextBlock Classes="contexttab" Text="Who is this?" />
+                        </TabItem.Header>
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="People without a visible face" />
+                                        <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" Margin="6,0">
+                                            <CheckBox IsChecked="{Binding People.ShowSeenOnce}" IsEnabled="{Binding People.HasSeenOnce}" Content="{Binding People.SeenOnceText}"
+                                                      ToolTip.Tip="Seen once are mostly strangers passing by; named friends are found there by their clothes anyway" />
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Classes="muted small" Text="grouped" />
+                                                <ComboBox ItemsSource="{Binding People.FigureGroupings}" SelectedItem="{Binding People.FigureGrouping}" MinWidth="160" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+
+                    <TabItem x:Name="ActivityTab" Classes="context" IsVisible="{Binding IsActivityMode}">
+                        <TabItem.Header>
+                            <TextBlock Classes="contexttab" Text="What is going on" />
+                        </TabItem.Header>
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="All the work" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="PauseCircleOutline" Text="Pause all" Command="{Binding TogglePauseCommand}" IsVisible="{Binding !Activity.AllPaused}"
+                                                                ToolTip.Tip="Pause all background work: reading the folders, the analysis and the backups to the cloud. Single parts are paused in the list." />
+                                            <views:RibbonButton Icon="PlayCircleOutline" Text="Continue all" Command="{Binding TogglePauseCommand}" IsVisible="{Binding Activity.AllPaused}"
+                                                                ToolTip.Tip="Continue all background work" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Uploads and changes in the cloud" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="PlaylistRemove" Text="Clear the finished ones" Command="{Binding CloudJobs.ClearDoneCommand}"
+                                                                IsEnabled="{Binding CloudJobs.HasDone}"
+                                                                ToolTip.ShowOnDisabled="True" ToolTip.Tip="Takes the finished ones off the list; what they did stays done" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+
+                    <!-- The tab of what the panel under or right of the thumbnails shows -->
+                    <TabItem x:Name="MediaTab" Classes="context" IsVisible="{Binding HasPanelPlayer}">
+                        <TabItem.Header>
+                            <Panel>
+                                <TextBlock Classes="contexttab" Text="Video" IsVisible="{Binding PanelPlayer.IsVideo, FallbackValue=False}" />
+                                <TextBlock Classes="contexttab" Text="Photo" IsVisible="{Binding !PanelPlayer.IsVideo, FallbackValue=False}" />
+                            </Panel>
+                        </TabItem.Header>
+                        <Border Classes="band" DataContext="{Binding PanelPlayer}">
+                            <StackPanel Orientation="Horizontal" x:DataType="vm:PlayerViewModel">
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="People" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonToggle Icon="AccountBoxOutline" Text="Who is who" IsChecked="{Binding ShowPeople}"
+                                                                ToolTip.Tip="Show the people (I) and say who is who" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context" IsVisible="{Binding !Is360}">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Turn" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="RotateLeft" Text="Left" Command="{Binding RotateLeftCommand}"
+                                                                ToolTip.Tip="Turn left (Shift+R): for a photo or video lying on its side. It stays turned." />
+                                            <views:RibbonButton Icon="RotateRight" Text="Right" Command="{Binding RotateRightCommand}"
+                                                                ToolTip.Tip="Turn right (R): for a photo or video lying on its side. It stays turned." />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context" IsVisible="{Binding IsVideo}">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Study a movement" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="StepForward" Text="Next frame" Command="{Binding NextFrameCommand}" IsEnabled="{Binding !IsRunning}"
+                                                                ToolTip.ShowOnDisabled="True" ToolTip.Tip="One frame further (.), when paused" />
+                                            <StackPanel VerticalAlignment="Top" Spacing="2" Margin="4,4,4,0">
+                                                <TextBlock Classes="muted small" Text="speed" />
+                                                <Button Classes.active="{Binding IsSlowOrFast}" MinWidth="70" ToolTip.Tip="Slow motion ([ slower, ] faster)">
+                                                    <TextBlock Text="{Binding RateText}" />
+                                                    <Button.Flyout>
+                                                        <MenuFlyout>
+                                                            <MenuItem Header="0.1×" Command="{Binding SetRateCommand}" CommandParameter="0.1" />
+                                                            <MenuItem Header="0.25×" Command="{Binding SetRateCommand}" CommandParameter="0.25" />
+                                                            <MenuItem Header="0.5×" Command="{Binding SetRateCommand}" CommandParameter="0.5" />
+                                                            <MenuItem Header="0.75×" Command="{Binding SetRateCommand}" CommandParameter="0.75" />
+                                                            <MenuItem Header="1×  normal" Command="{Binding SetRateCommand}" CommandParameter="1" />
+                                                            <MenuItem Header="1.5×" Command="{Binding SetRateCommand}" CommandParameter="1.5" />
+                                                            <MenuItem Header="2×" Command="{Binding SetRateCommand}" CommandParameter="2" />
+                                                        </MenuFlyout>
+                                                    </Button.Flyout>
+                                                </Button>
+                                            </StackPanel>
+                                            <views:RibbonToggle Icon="Repeat" Text="Loop" IsChecked="{Binding Loop}"
+                                                                ToolTip.Tip="The video, or the part marked with Start and End, again and again (L)" />
+                                            <views:RibbonButton Icon="RayStart" Text="Loop starts here" Command="{Binding SetLoopStartCommand}"
+                                                                ToolTip.Tip="The loop starts where the video is now (works paused too)" />
+                                            <views:RibbonButton Icon="RayEnd" Text="Loop ends here" Command="{Binding SetLoopEndCommand}"
+                                                                ToolTip.Tip="The loop ends where the video is now, and starts playing" />
+                                            <views:RibbonButton Icon="CloseCircleOutline" Text="Forget the part" Command="{Binding ClearLoopPartCommand}" IsEnabled="{Binding HasLoopPart}"
+                                                                ToolTip.Tip="Forget the marked part" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Keep" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="BasketPlusOutline" Text="Add to bucket" Command="{Binding AddToBucketCommand}" IsVisible="{Binding !InBucket}"
+                                                                ToolTip.Tip="Add this one to the bucket (B)" />
+                                            <views:RibbonButton Icon="Basket" Text="In the bucket" Command="{Binding AddToBucketCommand}" IsVisible="{Binding InBucket}"
+                                                                ToolTip.Tip="It is in the bucket" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Show" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="Fullscreen" Text="Full screen" Click="OnPanelFullScreenClick" ToolTip.Tip="Full screen (double click on it)" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+                </TabControl>
+                <!-- How many there are: at the right end of the tabs' row. Reading or grouping that takes longer than a moment is said in its place. -->
+                <Panel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,14,0" MaxWidth="460" IsVisible="{Binding ShowsResults}">
+                    <TextBlock Classes="muted" Text="{Binding ResultSummary}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ResultSummary}"
+                               IsVisible="{Binding !ResultsLoading}" />
+                    <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding ResultsLoading}">
+                        <TextBlock Classes="muted" Text="Loading..." VerticalAlignment="Center" />
+                        <ProgressBar IsIndeterminate="True" Width="120" VerticalAlignment="Center" />
                     </StackPanel>
-                </StackPanel>
-                <!-- A folder that lives in the cloud: what can be done in it -->
-                <StackPanel x:Name="CloudActions" Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" IsVisible="{Binding IsCloudScope}">
-                    <Button Classes="toolbar" Classes.active="{Binding UploadPanel}" Command="{Binding ToggleUploadCommand}"
-                            ToolTip.Tip="Put photos and videos into this folder in the cloud: its folders show as a tree on the left, this computer's files (or another storage's) on the right, and you drag them where they should be">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <mi:MaterialIcon Kind="CloudUploadOutline" />
-                            <TextBlock Text="Upload" />
+                </Panel>
+            </Panel>
+
+            <!-- Above the photos one note at a time, the one that matters most first: what did not go, what waits for
+                 an answer, then what runs. The others wait behind "+2 more". -->
+            <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+                <views:OneAtATimePanel x:Name="Notes" ShowAll="{Binding #MoreNotes.IsChecked}">
+                <Border Classes="card" Margin="12,8,12,0" Padding="14,10" IsVisible="{Binding CloudJobs.Attention}">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <mi:MaterialIcon Kind="CloudAlertOutline" Foreground="#F59E0B" Width="22" Height="22" Margin="0,0,10,0" />
+                        <TextBlock Grid.Column="1" Text="{Binding CloudJobs.AttentionText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <Button Grid.Column="2" Click="OnShowCloudJobs" Margin="12,0,0,0">See why</Button>
+                    </Grid>
+                </Border>
+                <!-- What to do at the place the guide's Show me went to: until it is closed -->
+                <Border Classes="card" Margin="12,8,12,0" Padding="14,10" IsVisible="{Binding HasGuideText}">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <mi:MaterialIcon Kind="SignDirection" Width="22" Height="22" Margin="0,0,10,0" Foreground="{DynamicResource SelectionBrush}" />
+                        <TextBlock Grid.Column="1" Text="{Binding GuideText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <Button Grid.Column="2" Classes="icon" Command="{Binding CloseGuideTextCommand}" Margin="12,0,0,0" VerticalAlignment="Top"
+                                ToolTip.Tip="Got it">
+                            <mi:MaterialIcon Kind="Close" />
+                        </Button>
+                    </Grid>
+                </Border>
+                <!-- The family's library is not in the cloud yet and will start from another computer: this one waits for it -->
+                <Border Classes="card" Margin="12,8,12,0" Padding="14,10" IsVisible="{Binding LibraryCopy.FamilyWaiting}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="This computer joins the family's library as soon as it is in the cloud" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding LibraryCopy.FamilyText}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding LibraryCopy.FamilyStatus}" Classes="muted" TextWrapping="Wrap"
+                                   IsVisible="{Binding LibraryCopy.FamilyStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <Button Command="{Binding LibraryCopy.StartFamilyHereCommand}" HorizontalAlignment="Left" Padding="16,6"
+                                ToolTip.Tip="The other computers then join this computer's library, and keep what was named on them">Use this computer's library for the family instead</Button>
+                    </StackPanel>
+                </Border>
+                <Border Classes="card" Margin="12,8,12,0" Padding="14,10" IsVisible="{Binding LibraryCopy.RestoredShown}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="{Binding LibraryCopy.RestoredTitle}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding LibraryCopy.RestoredText}" TextWrapping="Wrap" />
+                        <Button Command="{Binding LibraryCopy.DismissRestoredCommand}" HorizontalAlignment="Left" Padding="16,6">Got it</Button>
+                    </StackPanel>
+                </Border>
+                <!-- Until the AI models are installed: what they bring and the download -->
+                <Border Classes="card" Margin="12,8,12,0" Padding="14,12" IsVisible="{Binding CanDownloadModel}">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <mi:MaterialIcon Kind="CreationOutline" Width="28" Height="28" VerticalAlignment="Top" Margin="0,2,12,0"
+                                         Foreground="{DynamicResource SelectionBrush}" />
+                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding AiSetupTitle}" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Classes="muted" Text="{Binding AiSetupText}" TextWrapping="Wrap" />
+                            <ProgressBar Value="{Binding DownloadProgress}" IsVisible="{Binding IsDownloadingModel}" Margin="0,6,0,0" />
+                            <TextBlock Classes="muted small" Text="{Binding DownloadText}" IsVisible="{Binding DownloadText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         </StackPanel>
-                    </Button>
-                    <Button Classes="toolbar" Click="OnMoveSelection" ToolTip.Tip="Move the selected photos and videos to another folder in the cloud">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <mi:MaterialIcon Kind="FolderMoveOutline" />
-                            <TextBlock Text="Move" />
+                        <Button x:Name="DownloadButton" Grid.Column="2" Command="{Binding DownloadModelCommand}" VerticalAlignment="Top" Margin="16,10,0,0"
+                                Classes.accent="{Binding !IsDownloadingModel}" MinWidth="170" HorizontalContentAlignment="Center">
+                            <Panel>
+                                <TextBlock Text="Download AI models" IsVisible="{Binding !IsDownloadingModel}" />
+                                <TextBlock Text="Stop" IsVisible="{Binding IsDownloadingModel}" />
+                            </Panel>
+                        </Button>
+                    </Grid>
+                </Border>
+                <!-- The library of another computer being copied here, or just put in place: in sight wherever the user is -->
+                <Border Classes="card" Margin="12,8,12,0" Padding="14,10" IsVisible="{Binding LibraryCopy.Active}">
+                    <views:LibraryCopyCard DataContext="{Binding LibraryCopy}" />
+                </Border>
+                <!-- An upload or a change in the cloud that runs, or one that did not go: said here too, not only in the status bar -->
+                <Border Classes="card" Margin="12,8,12,0" Padding="14,10" IsVisible="{Binding CloudJobs.Busy}">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                        <mi:MaterialIcon Kind="CloudSyncOutline" Width="22" Height="22" Margin="0,0,10,0" />
+                        <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding CloudJobs.StatusText}" TextWrapping="Wrap" />
+                            <ProgressBar Value="{Binding CloudJobs.Percent}" Minimum="0" Maximum="100" />
                         </StackPanel>
-                    </Button>
-                    <Button Classes="toolbar" Click="OnDeleteSelection" ToolTip.Tip="Delete the selected photos and videos from the cloud, for good (Delete)">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <mi:MaterialIcon Kind="TrashCanOutline" />
-                            <TextBlock Text="Delete" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsBucketScope}">
-                    <Button Classes="toolbar" Command="{Binding RemoveSelectionFromBucketCommand}"
-                            ToolTip.Tip="Take the selection out of this bucket (Delete); the files stay">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <mi:MaterialIcon Kind="BasketMinusOutline" />
-                            <TextBlock Text="Remove from bucket" />
-                        </StackPanel>
-                    </Button>
-                    <Button Click="OnExportBucket" ToolTip.Tip="Copy the originals to a folder, numbered in the bucket order">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <mi:MaterialIcon Kind="FolderArrowRightOutline" />
-                            <TextBlock Text="Copy to folder..." />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
+                        <Button Grid.Column="2" Command="{Binding CloudJobs.StopRunningCommand}" Margin="12,0,0,0"
+                                ToolTip.Tip="Stops it; what is done stays done, and Go on in the list goes on later">Stop</Button>
+                        <Button Grid.Column="3" Click="OnShowCloudJobs" Margin="8,0,0,0" ToolTip.Tip="All uploads and changes in the cloud, how far they are">Show</Button>
+                    </Grid>
+                </Border>
+                <!-- The folder shown is being read (how far), or is empty (why): right where its photos would be -->
+                <Border Classes="card" Margin="12,8,12,0" Padding="14,10" IsVisible="{Binding ScopeBanner}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="{Binding ScopeBannerText}" TextWrapping="Wrap" />
+                        <ProgressBar Value="{Binding ScopeReadingProgress}" Minimum="0" Maximum="100" IsIndeterminate="{Binding !ScopeReadingKnown}"
+                                     IsVisible="{Binding ScopeBusy}" />
+                    </StackPanel>
+                </Border>
+                <!-- A search that found nothing because the search does not know all the photos yet: said where the results would be -->
+                <Border Classes="card" Margin="12,8,12,0" Padding="14,10" IsVisible="{Binding SearchWaiting}">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <mi:MaterialIcon Kind="TimerSand" Width="22" Height="22" Margin="0,0,10,0" />
+                        <TextBlock Grid.Column="1" Text="{Binding SearchWaitText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+                </views:OneAtATimePanel>
+                <ToggleButton x:Name="MoreNotes" Grid.Column="1" VerticalAlignment="Top" Margin="0,14,12,0" Padding="10,3" CornerRadius="10"
+                              IsVisible="{Binding #Notes.HasWaiting}" ToolTip.Tip="More notes are waiting: show them all, or only the first again">
+                    <Panel>
+                        <TextBlock Text="{Binding #Notes.Waiting, StringFormat='+{0} more'}" FontSize="12" IsVisible="{Binding !#MoreNotes.IsChecked}" />
+                        <TextBlock Text="Show less" FontSize="12" IsVisible="{Binding #MoreNotes.IsChecked}" />
+                    </Panel>
+                </ToggleButton>
             </Grid>
-
-            <!-- The library of another computer being copied here, or just put in place: in sight wherever the user is -->
-            <Border Classes="card" Margin="12,4,12,6" Padding="14,10" IsVisible="{Binding LibraryCopy.Active}">
-                <views:LibraryCopyCard DataContext="{Binding LibraryCopy}" />
-            </Border>
-            <!-- The family's library is not in the cloud yet and will start from another computer: this one waits for it -->
-            <Border Classes="card" Margin="12,4,12,6" Padding="14,10" IsVisible="{Binding LibraryCopy.FamilyWaiting}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="This computer joins the family's library as soon as it is in the cloud" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <TextBlock Text="{Binding LibraryCopy.FamilyText}" TextWrapping="Wrap" />
-                    <TextBlock Text="{Binding LibraryCopy.FamilyStatus}" Classes="muted" TextWrapping="Wrap"
-                               IsVisible="{Binding LibraryCopy.FamilyStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    <Button Command="{Binding LibraryCopy.StartFamilyHereCommand}" HorizontalAlignment="Left" Padding="16,6"
-                            ToolTip.Tip="The other computers then join this computer's library, and keep what was named on them">Use this computer's library for the family instead</Button>
-                </StackPanel>
-            </Border>
-            <Border Classes="card" Margin="12,4,12,6" Padding="14,10" IsVisible="{Binding LibraryCopy.RestoredShown}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="{Binding LibraryCopy.RestoredTitle}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <TextBlock Text="{Binding LibraryCopy.RestoredText}" TextWrapping="Wrap" />
-                    <Button Command="{Binding LibraryCopy.DismissRestoredCommand}" HorizontalAlignment="Left" Padding="16,6">Got it</Button>
-                </StackPanel>
-            </Border>
-
-            <!-- An upload or a change in the cloud that runs, or one that did not go: said here too, not only in the status bar -->
-            <Border Classes="card" Margin="12,4,12,6" Padding="14,10" IsVisible="{Binding CloudJobs.Busy}">
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
-                    <mi:MaterialIcon Kind="CloudSyncOutline" Width="22" Height="22" Margin="0,0,10,0" />
-                    <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding CloudJobs.StatusText}" TextWrapping="Wrap" />
-                        <ProgressBar Value="{Binding CloudJobs.Percent}" Minimum="0" Maximum="100" />
-                    </StackPanel>
-                    <Button Grid.Column="2" Command="{Binding CloudJobs.StopRunningCommand}" Margin="12,0,0,0"
-                            ToolTip.Tip="Stops it; what is done stays done, and Go on in the list goes on later">Stop</Button>
-                    <Button Grid.Column="3" Click="OnShowCloudJobs" Margin="8,0,0,0" ToolTip.Tip="All uploads and changes in the cloud, how far they are">Show</Button>
-                </Grid>
-            </Border>
-            <Border Classes="card" Margin="12,4,12,6" Padding="14,10" IsVisible="{Binding CloudJobs.Attention}">
-                <Grid ColumnDefinitions="Auto,*,Auto">
-                    <mi:MaterialIcon Kind="CloudAlertOutline" Foreground="#F59E0B" Width="22" Height="22" Margin="0,0,10,0" />
-                    <TextBlock Grid.Column="1" Text="{Binding CloudJobs.AttentionText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                    <Button Grid.Column="2" Click="OnShowCloudJobs" Margin="12,0,0,0">See why</Button>
-                </Grid>
-            </Border>
-
-            <!-- The folder shown is being read (how far), or is empty (why): right where its photos would be -->
-            <Border Classes="card" Margin="12,4,12,6" Padding="14,10" IsVisible="{Binding ScopeBanner}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="{Binding ScopeBannerText}" TextWrapping="Wrap" />
-                    <ProgressBar Value="{Binding ScopeReadingProgress}" Minimum="0" Maximum="100" IsIndeterminate="{Binding !ScopeReadingKnown}"
-                                 IsVisible="{Binding ScopeBusy}" />
-                </StackPanel>
-            </Border>
-
-            <!-- A search that found nothing because the search does not know all the photos yet: said where the results would be -->
-            <Border Classes="card" Margin="12,4,12,6" Padding="14,10" IsVisible="{Binding SearchWaiting}">
-                <Grid ColumnDefinitions="Auto,*">
-                    <mi:MaterialIcon Kind="TimerSand" Width="22" Height="22" Margin="0,0,10,0" />
-                    <TextBlock Grid.Column="1" Text="{Binding SearchWaitText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                </Grid>
-            </Border>
-            </StackPanel>
 
             <!-- Thumbnails, plain or in groups; only the visible ones exist -->
             <!-- Thumbnails, and the viewer under or right of them; the code arranges the rows and columns by the mode -->
             <!-- The groups' tree (when chosen), and the thumbnails of the chosen place -->
-            <Grid x:Name="TreeSplit" Grid.Row="2" ColumnDefinitions="0,Auto,*,Auto" IsVisible="{Binding IsGridMode}">
+            <Grid x:Name="TreeSplit" Grid.Row="3" ColumnDefinitions="0,Auto,*,Auto" IsVisible="{Binding IsGridMode}">
             <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,1,0" IsVisible="{Binding ShowGroupTree}">
                 <TreeView x:Name="GroupTreeView" ItemsSource="{Binding GroupRoots}" SelectedItem="{Binding SelectedGroup}" Margin="4,0,0,8">
                     <TreeView.Styles>
@@ -527,27 +1022,10 @@
                             <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
                             <Setter Property="MinHeight" Value="28" />
                         </Style>
-                        <!-- Something is dragged over the folder: it would go here -->
-                        <Style Selector="DockPanel.treerow">
-                            <Setter Property="Background" Value="Transparent" />
-                        </Style>
-                        <Style Selector="DockPanel.treerow.droptarget">
-                            <Setter Property="Background" Value="{DynamicResource SelectionBrush}" />
-                        </Style>
                     </TreeView.Styles>
                     <TreeView.ItemTemplate>
                         <TreeDataTemplate DataType="vm:GroupNode" ItemsSource="{Binding Children}">
-                            <DockPanel Classes="treerow" Classes.droptarget="{Binding IsDropTarget}">
-                                <!-- A folder that lives in the cloud: what can be done with it -->
-                                <DockPanel.ContextMenu>
-                                    <ContextMenu IsVisible="{Binding CanUpload}">
-                                        <MenuItem Header="Show Upload panel" Click="OnHereUpload" />
-                                        <MenuItem Header="New folder here..." Click="OnTreeNewFolder" />
-                                        <MenuItem Header="Move this folder..." Click="OnTreeMoveFolder" IsVisible="{Binding CanChangeFolder}" />
-                                        <MenuItem Header="Rename this folder..." Click="OnTreeRenameFolder" IsVisible="{Binding CanChangeFolder}" />
-                                        <MenuItem Header="Delete this folder..." Click="OnTreeDeleteFolder" IsVisible="{Binding CanChangeFolder}" />
-                                    </ContextMenu>
-                                </DockPanel.ContextMenu>
+                            <DockPanel>
                                 <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Classes="muted" Margin="10,0,8,0" VerticalAlignment="Center" />
                                 <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" VerticalAlignment="Center" />
                             </DockPanel>
@@ -563,8 +1041,8 @@
                 <!-- Right click on a photo: what can be done with the selection (the code says which) -->
                 <ScrollViewer.ContextMenu>
                     <ContextMenu Opening="OnTileMenuOpening">
-                        <MenuItem x:Name="TileMenuMove" Header="Move to another folder..." Click="OnMoveSelection" />
-                        <MenuItem x:Name="TileMenuDelete" Header="Delete from the cloud..." Click="OnDeleteSelection" />
+                        <MenuItem x:Name="TileMenuMove" Header="Move..." Click="OnMoveSelection" />
+                        <MenuItem x:Name="TileMenuDelete" Header="Delete..." Click="OnDeleteSelection" />
                         <MenuItem x:Name="TileMenuWhy" IsEnabled="False" />
                     </ContextMenu>
                 </ScrollViewer.ContextMenu>
@@ -600,7 +1078,7 @@
             </Grid>
 
             <!-- Who is this: everybody without a name, groups of faces and people without a visible face -->
-            <DockPanel Grid.Row="2" IsVisible="{Binding IsGroupsMode}" Margin="12,8,12,8">
+            <DockPanel Grid.Row="3" IsVisible="{Binding IsGroupsMode}" Margin="12,8,12,8">
                 <TextBlock DockPanel.Dock="Top" Classes="muted" Text="{Binding People.ClustersSummary}" TextWrapping="Wrap" Margin="0,0,0,10" />
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Spacing="8">
@@ -635,13 +1113,8 @@
                         </ItemsRepeater>
 
                         <!-- People without a visible face: by day and place (or video), the ones seen most often first -->
-                        <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,8,0,0" IsVisible="{Binding People.HasFigures}">
-                            <TextBlock Classes="heading" Text="WITHOUT A VISIBLE FACE (HELMETS, FROM BEHIND, FAR AWAY)" Margin="0" VerticalAlignment="Center" />
-                            <CheckBox Grid.Column="1" IsChecked="{Binding People.ShowSeenOnce}" IsVisible="{Binding People.HasSeenOnce}" Margin="0,0,16,0"
-                                      Content="{Binding People.SeenOnceText}"
-                                      ToolTip.Tip="Seen once are mostly strangers passing by; named friends are found there by their clothes anyway" />
-                            <ComboBox Grid.Column="2" ItemsSource="{Binding People.FigureGroupings}" SelectedItem="{Binding People.FigureGrouping}" MinWidth="160" />
-                        </Grid>
+                        <!-- Seen once and how they are grouped: on the ribbon's tab Who is this? -->
+                        <TextBlock Classes="heading" Text="WITHOUT A VISIBLE FACE (HELMETS, FROM BEHIND, FAR AWAY)" Margin="0,8,0,0" IsVisible="{Binding People.HasFigures}" />
                         <ItemsRepeater ItemsSource="{Binding People.FigureSections}">
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate DataType="vm:FigureSection">
@@ -688,7 +1161,7 @@
             </DockPanel>
 
             <!-- Review: the guesses for one person together, answered at once; the whole photo of one of them below -->
-            <DockPanel Grid.Row="2" IsVisible="{Binding IsReviewMode}" Margin="20,12,20,12">
+            <DockPanel Grid.Row="3" IsVisible="{Binding IsReviewMode}" Margin="20,12,20,12">
                 <StackPanel DockPanel.Dock="Top" Spacing="4" HorizontalAlignment="Center">
                     <TextBlock Text="{Binding People.ReviewQuestion}" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" TextWrapping="Wrap" />
                     <TextBlock Text="{Binding People.ReviewDetail}" Classes="muted" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
@@ -778,16 +1251,9 @@
             </DockPanel>
 
             <!-- One person's faces and figures -->
-            <DockPanel Grid.Row="2" IsVisible="{Binding ShowPersonFaces}" Margin="12,4,12,8">
-                <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-                    <TextBlock Classes="muted" Text="{Binding People.PersonSummary}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                        <Button Click="OnFacesSomeoneElse" ToolTip.Tip="The selected pictures are another person: say who">It is someone else...</Button>
-                        <Button Command="{Binding People.RejectSelectedCommand}">Not this person</Button>
-                        <Button Command="{Binding People.ConfirmSelectedCommand}">Confirm</Button>
-                        <Button Command="{Binding People.SetCoverCommand}">Use as picture</Button>
-                    </StackPanel>
-                </Grid>
+            <DockPanel Grid.Row="3" IsVisible="{Binding ShowPersonFaces}" Margin="12,4,12,8">
+                <!-- What can be said about the selected pictures: on the ribbon's tab of the person -->
+                <TextBlock DockPanel.Dock="Top" Classes="muted" Text="{Binding People.PersonSummary}" TextWrapping="Wrap" Margin="0,0,0,10" />
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                     <ItemsRepeater ItemsSource="{Binding People.PersonCrops}" ElementPrepared="OnCropPrepared" ElementClearing="OnCropClearing">
                         <ItemsRepeater.Layout>
@@ -805,8 +1271,11 @@
                 </ScrollViewer>
             </DockPanel>
 
+            <!-- What is going on in the background: a page of its own, chosen on the left -->
+            <ContentControl x:Name="ActivityHost" Grid.Row="3" IsVisible="{Binding IsActivityMode}" />
+
             <!-- Empty library -->
-            <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" IsVisible="{Binding IsLibraryEmpty}">
+            <StackPanel Grid.Row="3" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" IsVisible="{Binding IsLibraryEmpty}">
                 <mi:MaterialIcon Kind="ImageSearchOutline" Width="56" Height="56" Classes="muted" />
                 <TextBlock Text="Add a folder with your photos and videos" FontSize="16" HorizontalAlignment="Center" />
                 <Button HorizontalAlignment="Center" Click="OnAddSource">

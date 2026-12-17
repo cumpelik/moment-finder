@@ -121,22 +121,23 @@ cannot read this way. Thumbnails of cloud videos are read from the stream too.
 
 ## Changing a folder that lives in the cloud
 
-Upload (its button above the photos): the folders of the source
-show as a tree on the left and a browser of this computer (or of another storage: another bucket, a OneDrive, a
-Google Drive) on the right; files and whole folders are dragged from it onto the folder they should be in, or onto
-a new one (right click in the tree). Files dragged in from the file manager go the same way. Photos are moved by
-dragging them onto a folder of the tree (or Move), whole folders are moved, renamed and deleted from the tree's
-menu, photos deleted with Delete.
+A source opens its folders under it on the left (the arrow before it), like in a file manager; choosing a
+folder shows it with the folders in it, and the Cloud folder tab above the photos has what can be done there.
+Upload shows a browser of this computer (or of another storage: another bucket, a OneDrive, a Google Drive) on the
+right; files and whole folders are dragged from it onto the folder on the left they should be in, or onto a new
+one (New folder). Files dragged in from the file manager go the same way. Photos are moved by dragging them onto a
+folder on the left (or Move), whole folders are moved, renamed and deleted with Move folder, Rename folder and
+Delete folder (also in the folder's right click menu), photos deleted with Delete.
 
 Each is done in the background, file by file, several at once: a break goes on where it stopped, a file that
-did not go is kept with its reason and tried again, and what still does not go waits in the list (status bar,
-and a line above the photos). Nothing is written over: the same file is left, another one of that name goes
+did not go is kept with its reason and tried again, and what still does not go waits in What is going on (on
+the left, and a note above the photos). Nothing is written over: the same file is left, another one of that name goes
 beside it as `name (2).jpg`. An uploaded photo is read from the file here, not downloaded again; a moved one
 keeps everything known of it (people, buckets), on every computer of the library. Deleting is for good.
 
 ## Read-only sources
 
-Right click a source, or its cloud window: nothing in it is deleted, moved or added from
+The source's tab above the photos (or its right click menu): nothing in it is deleted, moved or added from
 MomentFinder and it is not removed from the library, until read-only is turned off with the password (one for all,
 chosen the first time); it is read-only again when turned on or at the next start. A guard against mistakes in
 MomentFinder, not against whoever has the storage's keys.

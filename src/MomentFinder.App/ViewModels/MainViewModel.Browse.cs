@@ -8,7 +8,7 @@ using MomentFinder.Media;
 
 namespace MomentFinder.App.ViewModels;
 
-public enum GroupMode { None, Day, Month, Year, Person, Folder }
+public enum GroupMode { None, Day, Month, Year, Person }
 
 public enum PreviewMode { Window, Below, Right }
 
@@ -25,8 +25,6 @@ public sealed class TileGroup(string title, string count, IReadOnlyList<TileView
     public IReadOnlyList<TileViewModel> Tiles { get; } = tiles;
     /// <summary>Where it is in the groups' tree: a folder under its parent folders, a day under its year and month.</summary>
     public IReadOnlyList<string> Path { get; } = path ?? [title];
-    /// <summary>Grouped by folder: the source the folder is in (the first part of Path is its name, the rest the folder).</summary>
-    public long? SourceId { get; init; }
 }
 
 /// <summary>A place in the groups' tree: a folder with its subfolders, a year with its months.</summary>
@@ -39,15 +37,6 @@ public sealed partial class GroupNode(string key, string title) : ObservableObje
     /// <summary>Its own group and those of everything under it, in the order the grid shows them.</summary>
     public List<TileGroup> Groups { get; set; } = [];
     public int Total { get; set; }
-    /// <summary>A folder (grouped by folder): its source and its path inside it ("" is the source itself).</summary>
-    public long? SourceId { get; init; }
-    public string Folder { get; init; } = "";
-    /// <summary>The folder lives in the cloud and can be changed from here: files can be put into it.</summary>
-    public bool CanUpload { get; init; }
-    /// <summary>And it can be moved, renamed or deleted itself (not the source as a whole).</summary>
-    public bool CanChangeFolder => CanUpload && Folder.Length > 0;
-    /// <summary>Something is being dragged over it: it would go here.</summary>
-    [ObservableProperty] private bool _isDropTarget;
     [ObservableProperty] private string _count = "";
     [ObservableProperty] private bool _isExpanded;
 
@@ -75,10 +64,9 @@ public sealed partial class MainViewModel
         new(GroupMode.Month, "By month"),
         new(GroupMode.Year, "By year"),
         new(GroupMode.Person, "By person"),
-        new(GroupMode.Folder, "By folder"),
     ];
 
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsGrouped))] private GroupOption _groupBy = null!;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsGrouped), nameof(CanTree))] private GroupOption _groupBy = null!;
     /// <summary>What the grid shows: the results, plain or each group's title followed by its tiles.</summary>
     [ObservableProperty] private TileGrid _gridItems = TileGrid.Empty;
 
@@ -97,7 +85,9 @@ public sealed partial class MainViewModel
 
     /// <summary>The groups as a tree on the left (like folders in a file manager); the grid shows the chosen one.</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowGroupTree))] private bool _groupTree;
-    public bool ShowGroupTree => GroupTree && IsGrouped && IsGridMode;
+    public bool ShowGroupTree => CanTree && GroupTree && IsGridMode;
+    /// <summary>Days, months, years and people as a tree (the folders are on the left, under their source).</summary>
+    public bool CanTree => IsGrouped;
     [ObservableProperty] private List<GroupNode> _groupRoots = [];
     [ObservableProperty] private GroupNode? _selectedGroup;
     private List<TileGroup> _allGroups = [];
@@ -105,8 +95,7 @@ public sealed partial class MainViewModel
 
     partial void OnGroupTreeChanged(bool value)
     {
-        // The upload view turns the folders' tree on for itself: that is not the user's choice to keep.
-        if (_beforeUpload == null) _host.Db.SetSettingSoon("group_tree", value ? "1" : "0");
+        _host.Db.SetSettingSoon("group_tree", value ? "1" : "0");
         ShowChosenGroups();
         ResultsReset?.Invoke();
     }
@@ -149,35 +138,15 @@ public sealed partial class MainViewModel
             GroupRoots = roots;
             SelectedGroup = fresh.FirstOrDefault(n => n.Key == chosen) ?? roots.FirstOrDefault();
         }
-        if (_selectFolder is { } wanted)
-        {
-            var nodes = GroupRoots.SelectMany(r => r.SelfAndBelow()).ToList();
-            if (nodes.FirstOrDefault(n => n.SourceId == wanted.SourceId && n.Folder == wanted.Folder) is { } node)
-            {
-                _selectFolder = null;
-                foreach (var above in nodes.Where(n => node.Key.StartsWith(n.Key + "\u0001", StringComparison.Ordinal))) above.IsExpanded = true;
-                SelectedGroup = node;
-            }
-        }
         _applyingTree = false;
         ShowChosenGroups();
     }
 
-    /// <summary>The folder to choose in the tree once it is there (it was just made, or asked for from a menu).</summary>
-    private (long SourceId, string Folder)? _selectFolder;
-    /// <summary>Folders made here that have nothing in them yet: places in the tree until something is put into them.</summary>
+    /// <summary>Folders made here that have nothing in them yet: places on the left until something is put into them.</summary>
     private readonly HashSet<(long SourceId, string Folder)> _newFolders = [];
 
-    /// <summary>The places of the folders' tree that have no photos: the cloud source shown (so it can be dropped onto) and new folders.</summary>
-    private List<(long SourceId, string Folder)> EmptyFolders()
-    {
-        var places = _newFolders.Where(f => _changeable.Contains(f.SourceId) && (CurrentScope is not { Kind: SidebarKind.Source } scope || scope.Id == f.SourceId)).ToList();
-        if (CurrentScope is { Kind: SidebarKind.Source, CanUpload: true } source) places.Add((source.Id, ""));
-        return places;
-    }
-
     /// <summary>The tree of the groups' paths; each place collects the groups under it.</summary>
-    private static List<GroupNode> BuildTree(List<TileGroup> groups, HashSet<long> changeable)
+    private static List<GroupNode> BuildTree(List<TileGroup> groups)
     {
         var roots = new List<GroupNode>();
         var byKey = new Dictionary<string, GroupNode>();
@@ -191,12 +160,7 @@ public sealed partial class MainViewModel
                 key += "\u0001" + part;
                 if (!byKey.TryGetValue(key, out var node))
                 {
-                    byKey[key] = node = new GroupNode(key, part)
-                    {
-                        SourceId = group.SourceId,
-                        Folder = group.SourceId == null ? "" : string.Join('/', group.Path.Skip(1).Take(depth)),
-                        CanUpload = group.SourceId is { } source && changeable.Contains(source),
-                    };
+                    byKey[key] = node = new GroupNode(key, part);
                     (parent?.Children ?? roots).Add(node);
                 }
                 node.Groups.Add(group);
@@ -214,7 +178,8 @@ public sealed partial class MainViewModel
 
     partial void OnGroupByChanged(GroupOption value)
     {
-        if (_beforeUpload == null) _host.Db.SetSettingSoon("group_by", value.Mode.ToString());
+        _host.Db.SetSettingSoon("group_by", value.Mode.ToString());
+        OnPropertyChanged(nameof(ShowGroupTree));
         RebuildGroups();
         ResultsReset?.Invoke();
     }
@@ -240,8 +205,6 @@ public sealed partial class MainViewModel
         // Grouped off the UI thread: a library of millions takes a moment.
         var tiles = Tiles.ToList();
         var mode = GroupBy.Mode;
-        var changeable = _changeable;
-        var empty = EmptyFolders();
         List<TileGroup> groups;
         List<GroupNode> roots;
         LoadStarted();
@@ -249,8 +212,8 @@ public sealed partial class MainViewModel
         {
             (groups, roots) = await Task.Run(() =>
             {
-                var groups = BuildGroups(tiles, mode, empty);
-                return (groups, BuildTree(groups, changeable));
+                var groups = BuildGroups(tiles, mode);
+                return (groups, BuildTree(groups));
             });
         }
         finally
@@ -262,36 +225,12 @@ public sealed partial class MainViewModel
         ApplyGroups(groups, roots);
     }
 
-    private List<TileGroup> BuildGroups(List<TileViewModel> tiles, GroupMode mode, List<(long SourceId, string Folder)> empty)
+    private List<TileGroup> BuildGroups(List<TileViewModel> tiles, GroupMode mode)
     {
         var culture = CultureInfo.CurrentCulture;
         string Items(int n) => Format.Count(n, "item", "items");
         List<TileGroup> groups;
-        if (mode == GroupMode.Folder)
-        {
-            // The folders as they are on the disk or in the cloud; the source's name too when several are shown.
-            var sources = _host.Repo.ListSources().ToDictionary(s => s.Id, s => s.Name);
-            var several = tiles.Select(t => t.Item.SourceId).Distinct().Count() > 1;
-            var byFolder = tiles
-                .GroupBy(t => (t.Item.SourceId, Folder: t.Item.RelPath.Contains('/') ? t.Item.RelPath[..t.Item.RelPath.LastIndexOf('/')] : ""))
-                .ToDictionary(g => g.Key, g => g.ToList());
-            // Places without photos that are in the tree all the same: the source itself, folders just made.
-            foreach (var place in empty) byFolder.TryAdd(place, []);
-            groups = byFolder
-                .Select(g =>
-                {
-                    var source = sources.GetValueOrDefault(g.Key.SourceId, "");
-                    var title = g.Key.Folder.Length == 0 ? source
-                        : several ? $"{source}  \u00b7  {g.Key.Folder.Replace("/", " / ")}" : g.Key.Folder.Replace("/", " / ");
-                    // In the tree each source is the top, its folders under it.
-                    string[] path = g.Key.Folder.Length == 0 ? [source] : [source, .. g.Key.Folder.Split('/')];
-                    return (Title: title, Path: path, Group: g);
-                })
-                .OrderBy(x => x.Title, StringComparer.Create(culture, CompareOptions.IgnoreCase))
-                .Select(x => new TileGroup(x.Title, Items(x.Group.Value.Count), x.Group.Value, x.Path) { SourceId = x.Group.Key.SourceId })
-                .ToList();
-        }
-        else if (mode == GroupMode.Person)
+        if (mode == GroupMode.Person)
         {
             var byMedia = _host.People.PersonsByMedia();
             var names = _host.People.ListPersons().ToDictionary(p => p.Id, p => p.Name);

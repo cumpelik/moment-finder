@@ -1,11 +1,11 @@
-<!-- Shown over the main window (see IOverlayPanel) -->
+<!-- A page of the main window in place of the photos (What is going on on the left) -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mi="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
              xmlns:vm="clr-namespace:MomentFinder.App.ViewModels"
              x:Class="MomentFinder.App.Views.ActivityPanel"
              x:DataType="vm:ActivityViewModel"
-             MaxWidth="860" VerticalAlignment="Center">
+             MaxWidth="900" HorizontalAlignment="Left">
     <UserControl.Styles>
         <Style Selector="TextBlock.warn">
             <Setter Property="Foreground" Value="#F59E0B" />
@@ -17,19 +17,11 @@
         </Style>
     </UserControl.Styles>
 
-    <Border Background="{DynamicResource AppBackgroundBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"
-            CornerRadius="8" BoxShadow="0 8 32 0 #80000000" ClipToBounds="True">
     <DockPanel>
-        <TextBlock DockPanel.Dock="Top" Text="What is going on" FontSize="20" FontWeight="SemiBold" Margin="24,20,24,0" />
-        <Border DockPanel.Dock="Bottom" Padding="24,12" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AppBorderBrush}">
-            <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center"
-                           Text="MomentFinder can be closed meanwhile: the work goes on where it stopped when it starts again. What is paused stays paused until you continue it or restart MomentFinder." />
-                <Button Grid.Column="1" Click="OnClose" Padding="20,6" Margin="12,0,0,0">Close</Button>
-            </Grid>
-        </Border>
-        <ScrollViewer>
-            <StackPanel Margin="24,8,24,16" Spacing="8">
+        <TextBlock DockPanel.Dock="Top" Classes="muted" TextWrapping="Wrap" Margin="12,10,24,0"
+                   Text="MomentFinder can be closed meanwhile: the work goes on where it stopped when it starts again. What is paused stays paused until you continue it or restart MomentFinder." />
+        <ScrollViewer x:Name="Scroll">
+            <StackPanel Margin="12,0,24,16" Spacing="8">
                 <StackPanel.DataTemplates>
                     <!-- One kind of work: what it does or what waits, how far, and its own Pause -->
                     <DataTemplate DataType="vm:WorkRow">
@@ -40,6 +32,22 @@
                                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Classes.warn="{Binding Attention}"
                                                IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                    <!-- Where they wait: a folder a line, about five in sight, the rest scrolls -->
+                                    <StackPanel Spacing="4" IsVisible="{Binding HasFolders}">
+                                        <TextBlock Classes="muted" Text="{Binding FoldersTitle}" />
+                                        <ScrollViewer MaxHeight="108" HorizontalScrollBarVisibility="Disabled">
+                                            <ItemsControl ItemsSource="{Binding Folders}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="vm:FolderLine">
+                                                        <Grid ColumnDefinitions="*,Auto" Margin="0,1,14,1">
+                                                            <TextBlock Text="{Binding Place}" TextTrimming="PrefixCharacterEllipsis" ToolTip.Tip="{Binding Place}" />
+                                                            <TextBlock Grid.Column="1" Classes="muted" Text="{Binding Count}" Margin="16,0,0,0" FontFeatures="tnum" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </StackPanel>
                                 </StackPanel>
                                 <Button Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Top" IsVisible="{Binding CanPause}"
                                         Content="{Binding PauseText}" ToolTip.Tip="{Binding PauseTip}"
@@ -170,5 +178,4 @@
             </StackPanel>
         </ScrollViewer>
     </DockPanel>
-    </Border>
 </UserControl>

@@ -55,6 +55,12 @@ public partial class MainWindow : Window
         {
             if (_vm != null) ShowOverlay(new ConnectStoragePanel(_vm.CreateConnectStorageViewModel()));
         };
+        // A tab of what was chosen goes away with it (another folder, the panel closed): Home shows instead of nothing.
+        foreach (var tab in Ribbon.Items.OfType<TabItem>())
+            tab.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == IsVisibleProperty && !tab.IsVisible && ReferenceEquals(Ribbon.SelectedItem, tab)) Ribbon.SelectedIndex = 0;
+            };
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -73,6 +79,8 @@ public partial class MainWindow : Window
         _vm.PropertyChanged += OnVmPropertyChanged;
         _vm.ResultsReset += OnResultsReset;
         _vm.LibraryCopy.RestartRequested += Restart;
+        _activityPage = new ActivityPanel(_vm.Activity);
+        ActivityHost.Content = _activityPage;
         ShowGridItems();
         ApplyTileSize();
         ApplySidebar();
@@ -411,12 +419,13 @@ public partial class MainWindow : Window
             case GuidePlace.Upload:
                 // The folder in the cloud shown now, or the first one.
                 var folder = _vm.CurrentScope is { Kind: SidebarKind.Source, CanUpload: true } here ? here : cloudFolder!;
-                if (!_vm.ShowUploadPanel) _vm.OpenUpload((folder.Id, ""));
+                if (!_vm.ShowUploadPanel) _vm.OpenUpload((folder.Id, folder.Folder));
                 Later(() => Point(UploadPane));
                 return;
             case GuidePlace.MoveDelete:
                 if (_vm.CurrentScope is not { CanUpload: true }) _vm.SelectedSidebarItem = cloudFolder;
-                Later(() => Point(CloudActions));
+                Ribbon.SelectedIndex = 0;
+                Later(() => Point(HomeCloudGroup));
                 return;
         }
         Point(target);
@@ -533,6 +542,7 @@ public partial class MainWindow : Window
         player.StaysPaused = staysPaused;
         if (hold) player.PauseOnOpen = true;
         _panelPlayer = player;
+        if (_vm != null) _vm.PanelPlayer = player;
         player.PropertyChanged += OnPanelPlayerChanged;
         player.CloseRequested += ClosePanelPlayer;
         Preview.DataContext = player;
@@ -545,6 +555,7 @@ public partial class MainWindow : Window
     {
         if (_panelPlayer is not { } old) return;
         _panelPlayer = null;
+        if (_vm != null) _vm.PanelPlayer = null;
         _lastPanelItem = old.Current.Item.Id;
         old.PropertyChanged -= OnPanelPlayerChanged;
         old.CloseRequested -= ClosePanelPlayer;
@@ -678,6 +689,8 @@ public partial class MainWindow : Window
         column.Width = _vm.ShowGroupTree ? new GridLength(Math.Max(minWidth, _vm.SavedSize("group_tree_width") ?? 260)) : new GridLength(0);
     }
 
+    private void OnPanelFullScreenClick(object? sender, RoutedEventArgs e) => OnPanelFullScreen();
+
     /// <summary>The panel's full screen button: the same item in the full screen viewer.</summary>
     private void OnPanelFullScreen()
     {
@@ -693,11 +706,15 @@ public partial class MainWindow : Window
     {
         if (_vm == null || (sender as Control)?.DataContext is not SidebarHeader header) return;
         if (header.Section == SidebarKind.Source) OpenAddMenu((Control)sender!);
-        else
-        {
-            var name = await Dialogs.PromptAsync(this, "New bucket", "Name (e.g. Photo book 2025)", "Photo book");
-            if (!string.IsNullOrWhiteSpace(name)) _vm.CreateBucket(name);
-        }
+        else await NewBucketAsync();
+    }
+
+    private async void OnNewBucket(object? sender, RoutedEventArgs e) => await NewBucketAsync();
+
+    private async Task NewBucketAsync()
+    {
+        var name = await Dialogs.PromptAsync(this, "New bucket", "Name (e.g. Photo book 2025)", "Photo book");
+        if (!string.IsNullOrWhiteSpace(name)) _vm?.CreateBucket(name);
     }
 
     /// <summary>What can be added as a source: a folder here, one in the cloud, the Apple Photos library.</summary>
@@ -709,20 +726,33 @@ public partial class MainWindow : Window
         folder.Click += async (_, _) => await AddSourceAsync();
         menu.Items.Add(folder);
         var inCloud = new MenuItem { Header = "Folder in the cloud..." };
-        inCloud.Click += (_, _) =>
-        {
-            var vm = _vm.CreateAddCloudFolderViewModel();
-            ShowOverlay(new AddCloudFolderPanel(vm));
-        };
+        inCloud.Click += OnAddCloudFolder;
         menu.Items.Add(inCloud);
-        if (MainViewModel.ApplePhotosOriginals() != null)
+        if (_vm.HasApplePhotos)
         {
             var photos = new MenuItem { Header = "Apple Photos library" };
-            photos.Click += (_, _) => _vm.AddApplePhotos();
+            photos.Click += OnAddApplePhotos;
             menu.Items.Add(photos);
         }
         menu.Open(at);
     }
+
+    private void OnAddCloudFolder(object? sender, RoutedEventArgs e)
+    {
+        if (_vm != null) ShowOverlay(new AddCloudFolderPanel(_vm.CreateAddCloudFolderViewModel()));
+    }
+
+    private void OnAddApplePhotos(object? sender, RoutedEventArgs e) => _vm?.AddApplePhotos();
+
+    private void OnSelectAll(object? sender, RoutedEventArgs e)
+    {
+        _vm?.SelectAll();
+        GridScroll.Focus();
+    }
+
+    private void OnBucketEarlier(object? sender, RoutedEventArgs e) => _vm?.MoveSelectionInBucket(-1);
+
+    private void OnBucketLater(object? sender, RoutedEventArgs e) => _vm?.MoveSelectionInBucket(1);
 
     private async void OnAddSource(object? sender, RoutedEventArgs e) => await AddSourceAsync();
 
@@ -738,7 +768,8 @@ public partial class MainWindow : Window
                 _vm?.AddSource(path);
     }
 
-    private static SidebarEntry? EntryOf(object? sender) => (sender as Control)?.DataContext as SidebarEntry;
+    /// <summary>The entry a right click menu was opened on; from the ribbon, the one chosen on the left.</summary>
+    private SidebarEntry? EntryOf(object? sender) => (sender as Control)?.DataContext as SidebarEntry ?? _vm?.CurrentScope;
 
     private async void OnRenameEntry(object? sender, RoutedEventArgs e)
     {
@@ -847,7 +878,10 @@ public partial class MainWindow : Window
         if (_vm != null && (sender as Control)?.DataContext is CropViewModel crop) _vm.OpenMedia(crop.MediaId);
     }
 
-    private void OnRescanEntry(object? sender, RoutedEventArgs e) => _vm?.RescanCommand.Execute(null);
+    private void OnRescanEntry(object? sender, RoutedEventArgs e)
+    {
+        if (EntryOf(sender) is { Kind: SidebarKind.Source } entry) _vm?.Rescan(entry);
+    }
 
     /// <summary>A source and the cloud: back it up, clone it there, or give a folder in the cloud a home here.</summary>
     private void OnSourceCloud(object? sender, RoutedEventArgs e)
@@ -924,25 +958,42 @@ public partial class MainWindow : Window
 
     // ---- folders that live in the cloud: uploading into them, moving and deleting ----
 
-    /// <summary>The uploads and changes in the cloud: in the list of what is going on, brought into sight.</summary>
+    private ActivityPanel? _activityPage;
+
+    /// <summary>The uploads and changes in the cloud: in the page of what is going on, brought into sight.</summary>
     private void OnShowCloudJobs(object? sender, RoutedEventArgs e)
     {
-        if (_vm != null) ShowOverlay(new ActivityPanel(_vm.Activity, jobs: true));
+        if (!ShowActivityPage()) return;
+        _ = _vm!.Activity.Jobs.ReloadAsync();
+        _activityPage?.ShowJobs();
     }
 
     /// <summary>Everything done in the background: now, next and before.</summary>
     private void OnShowActivity(object? sender, RoutedEventArgs e)
     {
-        if (_vm != null) ShowOverlay(new ActivityPanel(_vm.Activity));
+        if (ShowActivityPage()) _activityPage?.ShowTop();
     }
 
-    /// <summary>The folder a menu was opened on: a source in the sidebar, a folder in the tree.</summary>
-    private static (long SourceId, string Folder)? HereOf(object? sender) => (sender as Control)?.DataContext switch
+    private bool ShowActivityPage()
     {
-        SidebarEntry { CanUpload: true } entry => (entry.Id, ""),
-        GroupNode { CanUpload: true, SourceId: { } id } node => (id, node.Folder),
+        if (_vm?.ActivityEntry is not { } entry) return false;
+        _vm.SelectedSidebarItem = entry;
+        return true;
+    }
+
+    /// <summary>The folder a menu was opened on (a source or a folder on the left); from the ribbon, the folder shown.</summary>
+    private (long SourceId, string Folder)? HereOf(object? sender) => (sender as Control)?.DataContext switch
+    {
+        SidebarEntry { CanUpload: true } entry => (entry.Id, entry.Folder),
+        MainViewModel vm => vm.CurrentCloudFolder(),
         _ => null,
     };
+
+    /// <summary>The arrow before a source or a folder on the left: its folders open under it, or close.</summary>
+    private void OnToggleFolders(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.DataContext is SidebarEntry entry) _vm?.ToggleFolders(entry);
+    }
 
     /// <summary>The upload view opens at that folder: files are dragged into it from the browser.</summary>
     private void OnHereUpload(object? sender, RoutedEventArgs e)
@@ -987,20 +1038,20 @@ public partial class MainWindow : Window
 
     private void OnTreeMoveFolder(object? sender, RoutedEventArgs e)
     {
-        if (_vm != null && (sender as Control)?.DataContext is GroupNode { CanChangeFolder: true } folder) ShowOverlay(new CloudPutPanel(_vm.PutMoveFolder(folder)));
+        if (_vm != null && EntryOf(sender) is { CanChangeFolder: true } folder) ShowOverlay(new CloudPutPanel(_vm.PutMoveFolder(folder)));
     }
 
     private async void OnTreeRenameFolder(object? sender, RoutedEventArgs e)
     {
-        if (_vm == null || (sender as Control)?.DataContext is not GroupNode { CanChangeFolder: true } folder) return;
-        var name = await Dialogs.PromptAsync(this, "Rename the folder", "Its new name (in the cloud, for every computer of the library)", folder.Title);
-        if (string.IsNullOrWhiteSpace(name) || name.Trim() == folder.Title) return;
+        if (_vm == null || EntryOf(sender) is not { CanChangeFolder: true } folder) return;
+        var name = await Dialogs.PromptAsync(this, "Rename the folder", "Its new name (in the cloud, for every computer of the library)", folder.Name);
+        if (string.IsNullOrWhiteSpace(name) || name.Trim() == folder.Name) return;
         if (_vm.RenameFolder(folder, name) is { } error) await Dialogs.InfoAsync(this, "Rename the folder", error);
     }
 
     private async void OnTreeDeleteFolder(object? sender, RoutedEventArgs e)
     {
-        if (_vm == null || (sender as Control)?.DataContext is not GroupNode { CanChangeFolder: true } folder) return;
+        if (_vm == null || EntryOf(sender) is not { CanChangeFolder: true } folder) return;
         if (!await Dialogs.ConfirmAsync(this, "Delete the folder from the cloud",
                 $"Delete the folder \"{folder.Folder.Replace("/", " / ")}\" from the cloud, with everything in it (its folders inside too, and files MomentFinder does not show)? " +
                 "It is deleted there for good: gone on every computer of the library, and this cannot be undone."))
@@ -1061,32 +1112,30 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// The folder in the cloud under the pointer. Named: a source in the sidebar or a folder of the tree (the user
-    /// pointed at it); otherwise, over the photos, the folder shown.
+    /// The folder in the cloud under the pointer. Named: a source or a folder on the left (the user pointed at it);
+    /// otherwise, over the photos, the folder shown.
     /// </summary>
-    private ((long SourceId, string Folder) Where, GroupNode? Node, bool Named)? DropTarget(DragEventArgs e)
+    private ((long SourceId, string Folder) Where, ListBoxItem? Row, bool Named)? DropTarget(DragEventArgs e)
     {
         if (_vm == null || Overlay.IsVisible) return null;
         foreach (var visual in (e.Source as Visual)?.GetSelfAndVisualAncestors() ?? [])
         {
-            if (visual is ListBoxItem { DataContext: SidebarEntry entry }) return entry.CanUpload ? ((entry.Id, ""), null, true) : null;
-            if (visual is TreeViewItem { DataContext: GroupNode node })
-                return node is { CanUpload: true, SourceId: { } id } ? ((id, node.Folder), node, true) : null;
-            if (ReferenceEquals(visual, BrowseArea)) return _vm.CurrentCloudFolder() is { } here ? (here, _vm.CurrentCloudNode, false) : null;
+            if (visual is ListBoxItem { DataContext: SidebarEntry entry } row) return entry.CanUpload ? ((entry.Id, entry.Folder), row, true) : null;
+            if (ReferenceEquals(visual, BrowseArea)) return _vm.CurrentCloudFolder() is { } here ? (here, null, false) : null;
         }
         return null;
     }
 
-    private GroupNode? _dropNode;
+    private ListBoxItem? _dropRow;
 
     /// <summary>The folder things would go into shows it, and the upload view says it in words.</summary>
-    private void MarkDrop(GroupNode? node, string hint)
+    private void MarkDrop(ListBoxItem? row, string hint)
     {
         if (_vm != null) _vm.DropHint = hint;
-        if (ReferenceEquals(_dropNode, node)) return;
-        if (_dropNode != null) _dropNode.IsDropTarget = false;
-        _dropNode = node;
-        if (node != null) node.IsDropTarget = true;
+        if (ReferenceEquals(_dropRow, row)) return;
+        _dropRow?.Classes.Remove("droptarget");
+        _dropRow = row;
+        row?.Classes.Add("droptarget");
     }
 
     private void OnDragOver(object? sender, DragEventArgs e)
@@ -1097,14 +1146,14 @@ public partial class MainWindow : Window
             // Photos of the library: onto a folder the user points at, when they can be moved at all.
             var move = _vm != null && target is { Named: true } && _vm.SelectionProblem() == null;
             e.DragEffects = move ? DragDropEffects.Move : DragDropEffects.None;
-            MarkDrop(move ? target?.Node : null, "");
+            MarkDrop(move ? target?.Row : null, "");
             return;
         }
         var own = e.DataTransfer.Contains(BrowseDrag.Format);
         // From the browser: onto a folder. From the file manager: anywhere (where it goes is asked when no folder was pointed at).
         var can = _vm != null && !Overlay.IsVisible && (own ? target != null : e.DataTransfer.Contains(DataFormat.File));
         e.DragEffects = can ? DragDropEffects.Copy : DragDropEffects.None;
-        MarkDrop(can ? target?.Node : null, can && target is { } t ? $"Drop: it goes into {_vm!.PlaceWords(t.Where)}." : "");
+        MarkDrop(can ? target?.Row : null, can && target is { } t ? $"Drop: it goes into {_vm!.PlaceWords(t.Where)}." : "");
     }
 
     private void OnDragLeave(object? sender, DragEventArgs e) => MarkDrop(null, "");

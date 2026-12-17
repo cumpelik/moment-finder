@@ -298,7 +298,7 @@ public sealed partial class SourceCloudViewModel : CloudWorkViewModel
         // A read-only folder is not connected anew (a clone would make it another source); its window says why.
         IsLocal = here && _mirror == null && _merge == null && !IsLocked;
         IsAway = local && !here && _mirror == null;
-        AwayText = $"The folder {source.Root} is not on this computer now. Connect its disk, or say where it is: right click the folder, Locate folder.";
+        AwayText = $"The folder {source.Root} is not on this computer now. Connect its disk, or say where it is: Locate folder on the folder's tab above the photos.";
         IsShared = !local && !source.ReadOnly;
         IsReadOnly = !local && source.ReadOnly;
 

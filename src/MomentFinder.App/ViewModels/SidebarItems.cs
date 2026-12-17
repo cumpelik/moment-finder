@@ -15,6 +15,8 @@ public enum SidebarKind
     Person,
     Groups,
     Review,
+    /// <summary>What is going on: the work in the background as a page of its own.</summary>
+    Activity,
 }
 
 /// <summary>A section title of the sidebar with its add button.</summary>
@@ -29,9 +31,24 @@ public sealed partial class CloneProgress : ObservableObject
     [ObservableProperty] private string _text = "";
 }
 
-/// <summary>A selectable scope of the grid: the whole library, one source or one bucket.</summary>
+/// <summary>A selectable scope of the grid: the whole library, one source (or a folder in it) or one bucket.</summary>
 public sealed record SidebarEntry(SidebarKind Kind, long Id, string Name, string Count, string ToolTip)
 {
+    // ---- a source's folders, opened under it like in a file manager ----
+    /// <summary>A folder inside the source ("2019/Lyze", no slash at the ends); empty: the source itself.</summary>
+    public string Folder { get; init; } = "";
+    public bool IsSubfolder => Folder.Length > 0;
+    /// <summary>A source or a folder in it: it has the place of the arrow, so the folders line up under each other.</summary>
+    public bool IsFolderRow => Kind == SidebarKind.Source;
+    /// <summary>How deep under its source: the row is moved right by it.</summary>
+    public int Depth { get; init; }
+    public Avalonia.Thickness Indent => new(Depth * 16, 0, 0, 0);
+    /// <summary>It has folders in it: the arrow before it opens or closes them.</summary>
+    public bool HasFolders { get; init; }
+    public bool IsOpen { get; init; }
+    /// <summary>The same place (the counts and states may differ): a source with the same folder, a bucket of the same id.</summary>
+    public bool SamePlace(SidebarEntry? other) => other != null && other.Kind == Kind && other.Id == Id && other.Folder == Folder;
+
     /// <summary>A source in a cloud shows a cloud instead of a folder.</summary>
     public MaterialIconKind? IconOverride { get; init; }
 
@@ -39,11 +56,13 @@ public sealed record SidebarEntry(SidebarKind Kind, long Id, string Name, string
     {
         SidebarKind.All => MaterialIconKind.ImageMultiple,
         SidebarKind.Best => MaterialIconKind.StarOutline,
+        SidebarKind.Source when IsSubfolder => MaterialIconKind.FolderOutline,
         SidebarKind.Source => MaterialIconKind.Folder,
         SidebarKind.Clone => MaterialIconKind.CloudUploadOutline,
         SidebarKind.Person => MaterialIconKind.AccountOutline,
         SidebarKind.Groups => MaterialIconKind.AccountQuestionOutline,
         SidebarKind.Review => MaterialIconKind.AccountCheckOutline,
+        SidebarKind.Activity => MaterialIconKind.FormatListBulleted,
         _ => MaterialIconKind.BasketOutline,
     };
 
@@ -57,7 +76,7 @@ public sealed record SidebarEntry(SidebarKind Kind, long Id, string Name, string
     public bool IsAway { get; init; }
 
     /// <summary>The button of a source that opens its window about the cloud, showing the state of its backup.</summary>
-    public bool HasCloudButton => Kind is SidebarKind.Source or SidebarKind.Clone;
+    public bool HasCloudButton => Kind is SidebarKind.Source or SidebarKind.Clone && !IsSubfolder;
     /// <summary>A copy on its way (a clone, a folder being added here): shown instead of the count.</summary>
     public CloneProgress? Progress { get; init; }
     public bool HasProgress => Progress != null;
@@ -74,16 +93,18 @@ public sealed record SidebarEntry(SidebarKind Kind, long Id, string Name, string
     /// <summary>A folder that lives in the cloud and can be changed from here: files can be put into it.</summary>
     public bool CanUpload { get; init; }
     public bool CanRename => Kind is SidebarKind.Bucket or SidebarKind.Person;
-    public bool CanRescan => Kind == SidebarKind.Source;
-    public bool CanRemove => Kind is SidebarKind.Bucket or SidebarKind.Person || Kind == SidebarKind.Source && !IsLocked;
+    /// <summary>A folder in the cloud (not the source itself): it can be moved, renamed or deleted.</summary>
+    public bool CanChangeFolder => CanUpload && IsSubfolder;
+    public bool CanRescan => Kind == SidebarKind.Source && !IsSubfolder;
+    public bool CanRemove => Kind is SidebarKind.Bucket or SidebarKind.Person || Kind == SidebarKind.Source && !IsSubfolder && !IsLocked;
 
     // ---- read-only (ReadOnlyLock) ----
     /// <summary>Read-only now: nothing in it changes from MomentFinder.</summary>
     public bool IsLocked { get; init; }
     /// <summary>Read-only, but turned off with the password until it is turned on again or the app ends.</summary>
     public bool IsTurnedOff { get; init; }
-    public bool CanMakeReadOnly => Kind == SidebarKind.Source && !IsLocked && !IsTurnedOff;
-    public bool HasMenu => CanRename || CanRescan || CanRemove || HasCloudButton;
+    public bool CanMakeReadOnly => Kind == SidebarKind.Source && !IsSubfolder && !IsLocked && !IsTurnedOff;
+    public bool HasMenu => CanRename || CanRescan || CanRemove || HasCloudButton || CanUpload;
     public string RemoveText => Kind switch
     {
         SidebarKind.Source => "Remove from the library (files stay)",
