@@ -255,6 +255,35 @@ public class CloudJobsTests
     }
 
     [Fact]
+    public async Task AFileTheCopyLeftOutWithoutAWordIsNotDone()
+    {
+        Assert.SkipUnless(Rclone.IsAvailable, "rclone is not installed");
+        var ct = TestContext.Current.CancellationToken;
+        using var w = new World();
+        var photos = await w.FolderAsync("Photos", ct);
+        var oldDir = Path.Combine(w.Lib.Root, "old-storage");
+        var old = await w.Service.AddFolderAsync("Old", oldDir, null, ct, encrypt: false);
+        var made = w.Lib.AddPhoto("made/a.jpg", color: "red");
+        Directory.CreateDirectory(Path.Combine(oldDir, "Pictures"));
+        File.Move(made, Path.Combine(oldDir, "Pictures", "a.jpg"));
+
+        // Listed when the job was prepared, gone from the other storage when it ran: rclone passes over it in silence.
+        var id = w.Jobs.Import(photos.Id, "Copied", CloudService.Join(old.Remote, "Pictures"), "Pictures of Old");
+        using (var c = w.Lib.Db.Open())
+        {
+            var size = new FileInfo(Path.Combine(oldDir, "Pictures", "a.jpg")).Length;
+            c.Execute("INSERT INTO cloud_job_file(job_id, seq, origin, target, size, mtime) VALUES(@id, 0, 'a.jpg', 'Copied/a.jpg', @size, 1700000000000)", new { id, size });
+            c.Execute("INSERT INTO cloud_job_file(job_id, seq, origin, target, size, mtime) VALUES(@id, 1, 'b.jpg', 'Copied/b.jpg', 5000, 1700000000000)", new { id });
+            c.Execute("UPDATE cloud_job SET prepared=1 WHERE id=@id", new { id });
+        }
+        await w.Jobs.RunAsync(id, ct);
+        var job = w.Jobs.Get(id)!;
+        Assert.Equal((2, 1, 1), (job.Total, job.Done, job.Failed));
+        Assert.True(w.Has("Photos/Copied/a.jpg"));
+        Assert.Equal("b.jpg", Assert.Single(w.Jobs.FailedFiles(id)).Origin);
+    }
+
+    [Fact]
     public async Task AStoppedJobKeepsWhatIsDoneAndGoesOnWhenAsked()
     {
         Assert.SkipUnless(Rclone.IsAvailable, "rclone is not installed");

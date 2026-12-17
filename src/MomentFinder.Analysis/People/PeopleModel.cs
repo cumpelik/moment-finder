@@ -16,18 +16,18 @@ public sealed class PeopleModel : IPeopleModel, IDisposable
     private readonly PersonDetector _bodies;
     private readonly BodyEmbedder _bodyEmbedder;
     private readonly object _lock = new();
+    private readonly OrtModel _detector;
 
     public string ModelId => "buffalo_l+yolox_s+osnet_ain_x1_0/1";
-    public string Device { get; }
+    public string Device => _detector.Device;
 
     public PeopleModel(string faceDir, string personDir, string reidDir)
     {
-        var (det, device) = OrtSessions.Create(Path.Combine(faceDir, "det_10g.onnx"), true);
-        Device = device;
-        _faces = new FaceDetector(det);
-        _faceEmbedder = new FaceEmbedder(OrtSessions.Create(Path.Combine(faceDir, "w600k_r50.onnx"), true).Session);
-        _bodies = new PersonDetector(OrtSessions.Create(Path.Combine(personDir, "yolox_s.onnx"), true).Session);
-        _bodyEmbedder = new BodyEmbedder(OrtSessions.Create(Path.Combine(reidDir, "osnet_ain_x1_0_msmt17.onnx"), true).Session);
+        _detector = new OrtModel(Path.Combine(faceDir, "det_10g.onnx"), true);
+        _faces = new FaceDetector(_detector);
+        _faceEmbedder = new FaceEmbedder(new OrtModel(Path.Combine(faceDir, "w600k_r50.onnx"), true));
+        _bodies = new PersonDetector(new OrtModel(Path.Combine(personDir, "yolox_s.onnx"), true));
+        _bodyEmbedder = new BodyEmbedder(new OrtModel(Path.Combine(reidDir, "osnet_ain_x1_0_msmt17.onnx"), true));
     }
 
     /// <summary>Below this a person is only weak evidence (see DetectedObject.Weak).</summary>

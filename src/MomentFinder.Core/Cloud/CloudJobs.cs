@@ -871,9 +871,24 @@ public sealed class CloudJobs : IDisposable
                 ended.Cancel();
                 await pump;
             }
-            // Not named by rclone and the run ended well: they are where they should be (there already).
+            // Not named by rclone and the run ended well: there already, or left out without a word. A copy from
+            // OneDrive said done for about a hundred big videos that never came, so only what the cloud really has
+            // counts as done; the rest waits for Try again.
             if (result.Error == null)
-                await RecordAsync(byRel.Where(p => !recorded.Contains(p.Value.Seq) && !result.Failed.ContainsKey(p.Key)).Select(p => p.Value).ToList(), JobFileStates.Done);
+            {
+                var silent = byRel.Where(p => !recorded.Contains(p.Value.Seq) && !result.Failed.ContainsKey(p.Key)).Select(p => p.Value).ToList();
+                if (verb == "delete" || silent.Count == 0)
+                    await RecordAsync(silent, JobFileStates.Done);
+                else
+                {
+                    var there = await ThereAsync(silent.Select(f => f.Target));
+                    await RecordAsync(silent.Where(f => there.TryGetValue(f.Target, out var t) && t.Size == f.Size).ToList(), JobFileStates.Done);
+                    // Counted as failed also by the caller: a moved folder is not tidied away while a file of it is missing.
+                    foreach (var (rel, f) in byRel)
+                        if (silent.Contains(f) && !(there.TryGetValue(f.Target, out var t) && t.Size == f.Size))
+                            result.Failed[rel] = "It did not arrive in the cloud, and the copy did not say why.";
+                }
+            }
             var why = result.Failed.Where(p => byRel.ContainsKey(p.Key) && !recorded.Contains(byRel[p.Key].Seq)).ToDictionary(p => byRel[p.Key].Seq, p => p.Value);
             SetFiles(byRel.Values.Where(f => why.ContainsKey(f.Seq)), JobFileStates.Failed, f => why[f.Seq]);
             return result;

@@ -1115,7 +1115,7 @@ public partial class MainWindow : Window
             // A photo is easily pulled by mistake: said first, with where it would go.
             if (await Dialogs.ConfirmAsync(this, "Move",
                     $"Move {(count == 1 ? "the selected photo or video" : $"the {count:N0} selected photos and videos")} into {_vm.PlaceWords(to.Where)}?"))
-                error = _vm.MoveSelection(to.Where);
+                error = await _vm.MoveSelectionAsync(to.Where);
         }
         else if (e.DataTransfer.TryGetValue(BrowseDrag.Format) is { } drag)
         {
@@ -1123,7 +1123,7 @@ public partial class MainWindow : Window
             if (target is { } t && await Dialogs.ConfirmAsync(this, drag.Cloud == null ? "Upload" : "Copy",
                     _vm.DropQuestion(drag.Entries.Select(x => (x.Name, x.IsFolder)).ToList(),
                         drag.Cloud is { } cloud ? $"{drag.Where} ({cloud.Name})" : drag.Where, t.Where)))
-                error = _vm.Drop(drag, t.Where);
+                error = await _vm.DropAsync(drag, t.Where);
         }
         else if (e.DataTransfer.TryGetFiles()?.Select(f => f.TryGetLocalPath()).OfType<string>().ToList() is { Count: > 0 } paths)
         {
@@ -1132,7 +1132,7 @@ public partial class MainWindow : Window
             {
                 if (await Dialogs.ConfirmAsync(this, "Upload", _vm.DropQuestion(
                         paths.Select(x => (Path.GetFileName(x.TrimEnd('\\', '/')), Directory.Exists(x))).ToList(), "this computer", named.Where)))
-                    error = _vm.Drop(paths, named.Where);
+                    error = await _vm.DropAsync(paths, named.Where);
             }
             else ShowOverlay(new CloudPutPanel(_vm.PutUpload(paths, target?.Where)));
         }

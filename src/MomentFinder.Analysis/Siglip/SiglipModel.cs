@@ -18,7 +18,7 @@ public sealed class SiglipModel : ISceneModel, IDisposable
     private const int TextLength = 64;
     private const int PadId = 0;
 
-    private readonly InferenceSession _vision;
+    private readonly OrtModel _vision;
     private readonly InferenceSession _text;
     private readonly Tokenizer _tokenizer;
     private readonly string _visionInput;
@@ -29,20 +29,20 @@ public sealed class SiglipModel : ISceneModel, IDisposable
 
     public string ModelId => ModelCatalog.Siglip2Base.Id;
     public int Dimension { get; }
-    public string Device { get; }
+    public string Device => _vision.Device;
 
     public SiglipModel(string modelDir)
     {
-        (_vision, Device) = OrtSessions.Create(Path.Combine(modelDir, "vision_model.onnx"), preferAccelerator: true);
+        _vision = new OrtModel(Path.Combine(modelDir, "vision_model.onnx"), preferAccelerator: true);
         (_text, _) = OrtSessions.Create(Path.Combine(modelDir, "text_model_quantized.onnx"), preferAccelerator: false);
         using (var proto = File.OpenRead(Path.Combine(modelDir, "tokenizer.model")))
             _tokenizer = SentencePieceTokenizer.Create(proto, false, true); // no BOS, EOS
 
-        _visionInput = _vision.InputMetadata.Keys.First();
-        _visionOutput = PickEmbeddingOutput(_vision);
+        _visionInput = _vision.Session.InputMetadata.Keys.First();
+        _visionOutput = PickEmbeddingOutput(_vision.Session);
         _textInput = _text.InputMetadata.Keys.First(k => k.Contains("input_ids", StringComparison.Ordinal));
         _textOutput = PickEmbeddingOutput(_text);
-        Dimension = _vision.OutputMetadata[_visionOutput].Dimensions[^1];
+        Dimension = _vision.Session.OutputMetadata[_visionOutput].Dimensions[^1];
     }
 
     /// <summary>The pooled embedding (pooler_output), not the per-patch hidden states.</summary>
@@ -79,7 +79,7 @@ public sealed class SiglipModel : ISceneModel, IDisposable
         var input = new DenseTensor<float>(pixels, [n, 3, ImageSize, ImageSize]);
         lock (_visionLock)
         {
-            using var results = _vision.Run([NamedOnnxValue.CreateFromTensor(_visionInput, input)], [_visionOutput]);
+            using var results = _vision.Run(s => s.Run([NamedOnnxValue.CreateFromTensor(_visionInput, input)], [_visionOutput]));
             return SplitNormalized(results[0].AsTensor<float>(), n);
         }
     }

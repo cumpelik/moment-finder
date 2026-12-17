@@ -651,8 +651,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return text;
     }
 
+    /// <summary>
+    /// A job asked for by the user: the card above the photos shows at once, the job is written to the library in the
+    /// background. That write waits while the analysis writes, and the drop looked like nothing happened for seconds.
+    /// </summary>
+    private async Task<string?> StartJobAsync(string what, Action start)
+    {
+        CloudJobs.Starting($"{what}: starting...");
+        var error = await Task.Run(() => Try(start));
+        // On the list now (the card goes on with it), or not started (the reason is said).
+        CloudJobs.Started();
+        return error;
+    }
+
     /// <summary>Dragged out of the browser and dropped onto a folder: uploaded (or copied from the other storage) there, in the background.</summary>
-    public string? Drop(BrowseDrag drag, (long SourceId, string Folder) where) => Try(() =>
+    public Task<string?> DropAsync(BrowseDrag drag, (long SourceId, string Folder) where) =>
+        StartJobAsync($"{(drag.Cloud == null ? "Upload" : "Copy")} into {PlaceWords(where)}", () =>
     {
         if (drag.Cloud is not { } cloud)
         {
@@ -668,19 +682,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     });
 
     /// <summary>The selected photos dragged onto a folder (after the user confirmed it): they move there.</summary>
-    public string? MoveSelection((long SourceId, string Folder) where) => Try(() =>
+    public Task<string?> MoveSelectionAsync((long SourceId, string Folder) where)
     {
-        foreach (var from in SelectedTiles().Select(t => t.Item).DistinctBy(i => i.Id).GroupBy(i => i.SourceId))
+        var selected = SelectedTiles().Select(t => t.Item).DistinctBy(i => i.Id).ToList();
+        return StartJobAsync($"Move into {PlaceWords(where)}", () =>
         {
-            // Those that are in that folder already stay.
-            var files = from.Select(i => i.RelPath).Where(p => from.Key != where.SourceId || CloudService.Join(where.Folder, p[(p.LastIndexOf('/') + 1)..]) != p).ToList();
-            if (files.Count > 0) _host.Jobs.Move(from.Key, files, where.SourceId, where.Folder);
-        }
-    });
+            foreach (var from in selected.GroupBy(i => i.SourceId))
+            {
+                // Those that are in that folder already stay.
+                var files = from.Select(i => i.RelPath).Where(p => from.Key != where.SourceId || CloudService.Join(where.Folder, p[(p.LastIndexOf('/') + 1)..]) != p).ToList();
+                if (files.Count > 0) _host.Jobs.Move(from.Key, files, where.SourceId, where.Folder);
+            }
+        });
+    }
 
     /// <summary>Files dragged in from the file manager onto a folder: uploaded there.</summary>
-    public string? Drop(IReadOnlyList<string> paths, (long SourceId, string Folder) where) =>
-        Try(() => _host.Jobs.Upload(where.SourceId, where.Folder, paths));
+    public Task<string?> DropAsync(IReadOnlyList<string> paths, (long SourceId, string Folder) where) =>
+        StartJobAsync($"Upload into {PlaceWords(where)}", () => _host.Jobs.Upload(where.SourceId, where.Folder, paths));
 
     public CloudPutViewModel PutMoveFolder(GroupNode folder) => CloudPutViewModel.MoveFolder(_host, folder.SourceId!.Value, folder.Folder);
 

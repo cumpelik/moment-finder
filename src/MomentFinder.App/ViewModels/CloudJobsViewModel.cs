@@ -52,6 +52,10 @@ public sealed partial class CloudJobsViewModel : ObservableObject
     public string BarText => _runningTitle is { } title && _runningText is { } text ? $"{text} ({title})" : StatusText;
     private string? _runningTitle;
     private string? _runningText;
+    /// <summary>Just asked for by the user and not on the list yet (it is written in the background): the card shows it.</summary>
+    private string? _starting;
+    /// <summary>On the list and not begun yet: the card shows it until it runs, Stop stops it.</summary>
+    private long? _freshId;
     [ObservableProperty] private bool _busy;
     /// <summary>How far the running one is, 0 to 100.</summary>
     [ObservableProperty] private double _percent;
@@ -105,6 +109,23 @@ public sealed partial class CloudJobsViewModel : ObservableObject
         {
             _reading = false;
         }
+    }
+
+    /// <summary>The user asked for a job this moment: said above the photos at once, before it is on the list.</summary>
+    public void Starting(string text)
+    {
+        _starting = text;
+        (_runningTitle, _runningText) = (null, null);
+        Percent = 0;
+        StatusText = text;
+        Busy = true;
+    }
+
+    /// <summary>Written to the list, or did not start after all (the reason is said to the user): the list says the rest.</summary>
+    public void Started()
+    {
+        _starting = null;
+        _ = ReloadAsync();
     }
 
     private List<(CloudJob Job, List<CloudJobFile> Failed)> Read() =>
@@ -211,7 +232,12 @@ public sealed partial class CloudJobsViewModel : ObservableObject
         var running = Rows.FirstOrDefault(r => r.Running);
         var waiting = jobs.Count(j => j.State == JobStates.Waiting);
         var broken = jobs.Where(j => j.State == JobStates.Failed || j.State == JobStates.Waiting && j.Message != null).ToList();
-        Busy = running != null;
+        var fresh = running == null
+            ? jobs.Where(j => j.State == JobStates.Waiting && !j.Prepared && j.TriedAt == null && j.Message == null).MaxBy(j => j.Id)
+            : null;
+        _freshId = fresh?.Id;
+        if (running != null || fresh != null) _starting = null;
+        Busy = running != null || fresh != null || _starting != null;
         Percent = running?.Percent ?? 0;
         (_runningTitle, _runningText) = (running?.Title, running?.Progress);
         // Files that did not go and are tried again by themselves: said, but nothing to do for the user yet.
@@ -225,6 +251,8 @@ public sealed partial class CloudJobsViewModel : ObservableObject
                 : "it could not go on.")
             : $"{broken.Count} uploads or changes in the cloud could not be finished.";
         StatusText = running != null ? $"{running.Title}: {running.StateText}"
+            : fresh != null ? $"{fresh.Title}: " + (_jobs.Paused ? "waits, everything is paused." : "starting...")
+            : _starting != null ? _starting
             : Attention ? AttentionText + " Click to see why."
             : again != null ? $"{again.Title}: {Format.Count(again.Failed, "file", "files")} did not go, tried again in a moment. Click to see why."
             : stopped.Count == 1 ? $"{stopped[0].Title}: stopped at {stopped[0].Done:N0} of {Format.Count(stopped[0].Total, "file", "files")}. Click to go on."
@@ -241,6 +269,7 @@ public sealed partial class CloudJobsViewModel : ObservableObject
     private void StopRunning()
     {
         if (Rows.FirstOrDefault(r => r.Running) is { } row) _jobs.Stop(row.Id);
+        else if (_freshId is { } id) _jobs.Stop(id);
     }
 
     [RelayCommand]

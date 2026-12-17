@@ -499,6 +499,12 @@ public sealed class MediaRepository
         return same.Select(s => s.Id).ToList();
     }
 
+    public int PeopleVersionOf(long id)
+    {
+        using var c = _db.Open();
+        return c.ExecuteScalar<int>("SELECT people_version FROM media WHERE id=@id", new { id });
+    }
+
     public void SetPeopleVersion(long id, int version)
     {
         using var c = _db.Open();

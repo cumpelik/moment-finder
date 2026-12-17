@@ -43,15 +43,15 @@ internal sealed class FaceDetector : IDisposable
 {
     private const int Size = 640;
     private static readonly int[] Strides = [8, 16, 32];
-    private readonly InferenceSession _session;
+    private readonly OrtModel _session;
     private readonly string _input;
     private readonly string[] _outputs;
 
-    public FaceDetector(InferenceSession session)
+    public FaceDetector(OrtModel session)
     {
         _session = session;
-        _input = session.InputMetadata.Keys.First();
-        _outputs = session.OutputMetadata.Keys.ToArray();
+        _input = session.Session.InputMetadata.Keys.First();
+        _outputs = session.Session.OutputMetadata.Keys.ToArray();
     }
 
     public List<FaceBox> Detect(RgbImage image, float threshold = 0.5f)
@@ -64,7 +64,7 @@ internal sealed class FaceDetector : IDisposable
             for (var c = 0; c < 3; c++)
                 buffer[c * plane + p] = (boxed.Data[p * 3 + c] - 127.5f) / 128f;
 
-        using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_input, input)]);
+        using var results = _session.Run(s => s.Run([NamedOnnxValue.CreateFromTensor(_input, input)]));
         var byName = results.ToDictionary(r => r.Name, r => r.AsTensor<float>().ToArray());
         var boxes = new List<Box>();
         var scores = new List<float>();
@@ -109,13 +109,13 @@ internal sealed class FaceEmbedder : IDisposable
     private static readonly float[] Template =
         [38.2946f, 51.6963f, 73.5318f, 51.5014f, 56.0252f, 71.7366f, 41.5493f, 92.3655f, 70.7299f, 92.2041f];
 
-    private readonly InferenceSession _session;
+    private readonly OrtModel _session;
     private readonly string _input;
 
-    public FaceEmbedder(InferenceSession session)
+    public FaceEmbedder(OrtModel session)
     {
         _session = session;
-        _input = session.InputMetadata.Keys.First();
+        _input = session.Session.InputMetadata.Keys.First();
     }
 
     /// <summary>
@@ -162,7 +162,7 @@ internal sealed class FaceEmbedder : IDisposable
         for (var p = 0; p < plane; p++)
             for (var c = 0; c < 3; c++)
                 buffer[c * plane + p] = (aligned.Data[p * 3 + c] - 127.5f) / 127.5f;
-        using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_input, input)]);
+        using var results = _session.Run(s => s.Run([NamedOnnxValue.CreateFromTensor(_input, input)]));
         return Nms.Normalize(results[0].AsTensor<float>().ToArray());
     }
 
@@ -174,13 +174,13 @@ internal sealed class PersonDetector : IDisposable
 {
     private const int Size = 640;
     private static readonly int[] Strides = [8, 16, 32];
-    private readonly InferenceSession _session;
+    private readonly OrtModel _session;
     private readonly string _input;
 
-    public PersonDetector(InferenceSession session)
+    public PersonDetector(OrtModel session)
     {
         _session = session;
-        _input = session.InputMetadata.Keys.First();
+        _input = session.Session.InputMetadata.Keys.First();
     }
 
     public List<(Box Box, float Score)> Detect(RgbImage image, float threshold = 0.45f)
@@ -195,7 +195,7 @@ internal sealed class PersonDetector : IDisposable
             buffer[plane + p] = boxed.Data[p * 3 + 1];
             buffer[2 * plane + p] = boxed.Data[p * 3];
         }
-        using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_input, input)]);
+        using var results = _session.Run(s => s.Run([NamedOnnxValue.CreateFromTensor(_input, input)]));
         var o = results[0].AsTensor<float>().ToArray();
         const int stride85 = 85;
         var boxes = new List<Box>();
@@ -229,13 +229,13 @@ internal sealed class BodyEmbedder : IDisposable
 {
     private static readonly float[] Mean = [0.485f, 0.456f, 0.406f];
     private static readonly float[] Std = [0.229f, 0.224f, 0.225f];
-    private readonly InferenceSession _session;
+    private readonly OrtModel _session;
     private readonly string _input;
 
-    public BodyEmbedder(InferenceSession session)
+    public BodyEmbedder(OrtModel session)
     {
         _session = session;
-        _input = session.InputMetadata.Keys.First();
+        _input = session.Session.InputMetadata.Keys.First();
     }
 
     public float[][] Embed(IReadOnlyList<RgbImage> crops)
@@ -253,7 +253,7 @@ internal sealed class BodyEmbedder : IDisposable
                 for (var c = 0; c < 3; c++)
                     buffer[offset + c * plane + p] = (data[p * 3 + c] / 255f - Mean[c]) / Std[c];
         }
-        using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_input, input)]);
+        using var results = _session.Run(s => s.Run([NamedOnnxValue.CreateFromTensor(_input, input)]));
         var flat = results[0].AsTensor<float>().ToArray();
         var dim = flat.Length / crops.Count;
         return Enumerable.Range(0, crops.Count).Select(n => Nms.Normalize(flat.AsSpan(n * dim, dim))).ToArray();

@@ -69,3 +69,49 @@ public static class OrtSessions
             yield return ("CoreML", o => o.AppendExecutionProvider_CoreML(CoreMLFlags.COREML_FLAG_CREATE_MLPROGRAM));
     }
 }
+
+/// <summary>
+/// A model that outlives a lost graphics card. Windows takes the card away from a program when its driver restarts
+/// (a hang, an update, sleep, another program's crash): every later run then fails with "The GPU device instance has
+/// been suspended" (DXGI 887A0005 and its kin), and the analysis stood still on it. The session is made again on the
+/// card; when the card fails again at once, the model goes on on the CPU.
+/// </summary>
+public sealed class OrtModel : IDisposable
+{
+    private readonly string _path;
+    private readonly bool _preferAccelerator;
+
+    public InferenceSession Session { get; private set; }
+    public string Device { get; private set; }
+
+    public OrtModel(string modelPath, bool preferAccelerator)
+    {
+        _path = modelPath;
+        _preferAccelerator = preferAccelerator;
+        (Session, Device) = OrtSessions.Create(modelPath, preferAccelerator);
+    }
+
+    /// <summary>Not thread safe: the callers run a model under their own lock.</summary>
+    public T Run<T>(Func<InferenceSession, T> run)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return run(Session);
+            }
+            catch (OnnxRuntimeException e) when (Device != "CPU" && IsDeviceLost(e) && attempt < 2)
+            {
+                Session.Dispose();
+                (Session, Device) = OrtSessions.Create(_path, _preferAccelerator && attempt == 0);
+            }
+        }
+    }
+
+    private static bool IsDeviceLost(OnnxRuntimeException e) =>
+        e.Message.Contains("887A00", StringComparison.OrdinalIgnoreCase) ||
+        e.Message.Contains("device instance has been suspended", StringComparison.OrdinalIgnoreCase) ||
+        e.Message.Contains("device has been removed", StringComparison.OrdinalIgnoreCase);
+
+    public void Dispose() => Session.Dispose();
+}

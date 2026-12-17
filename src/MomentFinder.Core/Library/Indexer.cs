@@ -502,6 +502,13 @@ public sealed class Indexer : IDisposable
             await AnalyzeVideoAsync(video, model, index, ct);
             _repo.SetAnalysisVersion(video.Id, AnalysisVersion);
             Report(new IndexerStatus(IndexerPhase.Analysis, "Learning what is in the pictures, for the search", ++done, (int)stats.Total, false));
+            // A video from the cloud is on this computer now: its people are looked for at once. Later the cache had
+            // let it go and it came a second time (558 GB of camcorder videos were about 1.1 TB of downloads).
+            if (video.Remote != null && _people != null && Cloud.MediaFiles.LocalNow(video) != null && _repo.PeopleVersionOf(video.Id) < PeopleVersion)
+            {
+                Report(new IndexerStatus(IndexerPhase.People, "Looking for people in a video while it is on this computer", done, (int)stats.Total, false));
+                await LookForPeopleAsync(video, ct);
+            }
         }
         return true;
     }
@@ -514,7 +521,7 @@ public sealed class Indexer : IDisposable
 
     private async Task<bool> PeopleBatchAsync(CancellationToken ct)
     {
-        if (_people is not { } people) return false;
+        if (_people == null) return false;
         var batch = _repo.PendingPeople(PeopleVersion, 24);
         if (batch.Count == 0) return false;
         var stats = _repo.Stats(AnalysisVersion);
@@ -534,20 +541,8 @@ public sealed class Indexer : IDisposable
                 var item = batch[i];
                 if (_paused) break;
                 await fetched[i];
-                try
-                {
-                    await people.AnalyzeAsync(item, ct);
-                }
-                catch (Exception e) when (e is not OperationCanceledException and not Cloud.NoRoomException)
-                {
-                    // Unreadable file: it stays without people, the rest goes on. A full disk stops the batch instead:
-                    // the files are fine, they are looked at once there is room.
-                }
-                _repo.SetPeopleVersion(item.Id, PeopleVersion);
-                PeopleFound?.Invoke(item.Id);
+                await LookForPeopleAsync(item, ct);
                 Report(new IndexerStatus(IndexerPhase.People, "Looking for people in the pictures", ++done, (int)stats.Total, false));
-                // Match from time to time, so names spread while a large library is still being analyzed.
-                if (++_sinceIdentity >= 300) _identityDirty = true;
             }
         }
         finally
@@ -565,6 +560,23 @@ public sealed class Indexer : IDisposable
             await MatchPeopleAsync(ct);
         }
         return true;
+    }
+
+    private async Task LookForPeopleAsync(MediaItem item, CancellationToken ct)
+    {
+        try
+        {
+            await _people!.AnalyzeAsync(item, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not Cloud.NoRoomException)
+        {
+            // Unreadable file: it stays without people, the rest goes on. A full disk stops the batch instead:
+            // the files are fine, they are looked at once there is room.
+        }
+        _repo.SetPeopleVersion(item.Id, PeopleVersion);
+        PeopleFound?.Invoke(item.Id);
+        // Match from time to time, so names spread while a large library is still being analyzed.
+        if (++_sinceIdentity >= 300) _identityDirty = true;
     }
 
     /// <summary>The whole library matched to the people the user named, with every step of it said (a big library takes a while).</summary>
