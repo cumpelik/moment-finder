@@ -556,6 +556,40 @@ public sealed class MediaRepository
             """, new { analysisVersion, peopleVersion = Indexer.PeopleVersion });
     }
 
+    /// <summary>
+    /// How many photos and videos each step of the analysis still has before it, counted the way the steps pick
+    /// them (a file known only from a cloud listing is read first; one without a thumbnail is not analyzed).
+    /// </summary>
+    public PendingWork Pending(int analysisVersion)
+    {
+        using var c = _db.Open();
+        return c.QuerySingle<PendingWork>("""
+            SELECT COALESCE(SUM(m.listed=1),0) AS Listed,
+                   COALESCE(SUM(m.listed=0 AND m.thumb_state=0),0) AS Thumbnails,
+                   COALESCE(SUM(m.listed=0 AND m.thumb_state<>2 AND m.analysis_version<@analysisVersion),0) AS Search,
+                   COALESCE(SUM(m.listed=0 AND m.thumb_state<>2 AND m.people_version<@peopleVersion),0) AS People
+            FROM media m JOIN source s ON s.id=m.source_id WHERE m.missing=0 AND s.enabled=1
+            """, new { analysisVersion, peopleVersion = Indexer.PeopleVersion });
+    }
+
+    /// <summary>Where the photos and videos each step still has before it are: per folder, the same counts as Pending.</summary>
+    public List<PendingFolder> PendingFolders(int analysisVersion)
+    {
+        using var c = _db.Open();
+        // rtrim(path, path without its slashes) leaves the path up to its last slash: the folder the file is in.
+        return c.Query<PendingFolder>("""
+            SELECT s.name AS Source, rtrim(m.rel_path, replace(m.rel_path, '/', '')) AS Folder,
+                   SUM(m.listed=1) AS Listed,
+                   SUM(m.listed=0 AND m.thumb_state=0) AS Thumbnails,
+                   SUM(m.listed=0 AND m.thumb_state<>2 AND m.analysis_version<@analysisVersion) AS Search,
+                   SUM(m.listed=0 AND m.thumb_state<>2 AND m.people_version<@peopleVersion) AS People
+            FROM media m JOIN source s ON s.id=m.source_id
+            WHERE m.missing=0 AND s.enabled=1 AND (m.listed=1 OR m.thumb_state=0 OR
+                  m.thumb_state<>2 AND (m.analysis_version<@analysisVersion OR m.people_version<@peopleVersion))
+            GROUP BY m.source_id, Folder
+            """, new { analysisVersion, peopleVersion = Indexer.PeopleVersion }).ToList();
+    }
+
     private sealed class MediaRow
     {
         public long Id { get; init; }
@@ -586,6 +620,31 @@ public sealed class MediaRepository
             Rotation = Rotation, SourceRoot = SourceRoot, SourceRemote = SourceRemote,
         };
     }
+}
+
+/// <summary>What each step of the analysis still has to do (see MediaRepository.Pending).</summary>
+public sealed class PendingWork
+{
+    /// <summary>Known from a cloud folder's listing, not read yet.</summary>
+    public long Listed { get; init; }
+    public long Thumbnails { get; init; }
+    public long Search { get; init; }
+    public long People { get; init; }
+}
+
+/// <summary>One folder with what waits in it (see MediaRepository.PendingFolders).</summary>
+public sealed class PendingFolder
+{
+    public string Source { get; init; } = "";
+    /// <summary>The folder in the source, with a slash at its end; empty: the source's own top.</summary>
+    public string Folder { get; init; } = "";
+    public long Listed { get; init; }
+    public long Thumbnails { get; init; }
+    public long Search { get; init; }
+    public long People { get; init; }
+
+    /// <summary>As the user knows it: "Photos / 2011 / Greta".</summary>
+    public string Place => Folder.Trim('/') is { Length: > 0 } f ? $"{Source} / {f.Replace("/", " / ")}" : Source;
 }
 
 public sealed class LibraryStats

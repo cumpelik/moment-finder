@@ -132,6 +132,9 @@ public sealed class CloudJobs : IDisposable
     /// <summary>Files came into a folder without passing this computer (from another storage): the folder is read.</summary>
     public event Action<long>? ScanWanted;
 
+    /// <summary>Where finished jobs go for the history (null: not kept).</summary>
+    public ActivityLog? Log { get; set; }
+
     public CloudJobs(AppPaths paths, Database db, MediaRepository repo, CloudService cloud)
     {
         _paths = paths;
@@ -430,6 +433,7 @@ public sealed class CloudJobs : IDisposable
         }
         Execute("UPDATE cloud_job SET state=@state, message=NULL WHERE id=@id", new { id, state = JobStates.Running });
         Changed?.Invoke();
+        var started = DateTimeOffset.UtcNow;
         string state;
         string? message = null;
         var tried = false;
@@ -478,6 +482,16 @@ public sealed class CloudJobs : IDisposable
         Changed?.Invoke();
         LibraryChanged?.Invoke();
         if (job.Kind == JobKinds.Import && state != JobStates.Stopped) ScanWanted?.Invoke(job.TargetId);
+        if (Log != null && state is JobStates.Done or JobStates.Failed or JobStates.Stopped && Get(id) is { } end)
+        {
+            var files = end.Total == 1 ? "1 file" : $"{end.Total:N0} files";
+            Log.Add(WorkStage.CloudJobs, state switch
+            {
+                JobStates.Done => $"{end.Title}: done, {files}",
+                JobStates.Stopped => $"{end.Title}: stopped at {end.Done:N0} of {files}",
+                _ => $"{end.Title}: " + (end.Failed > 0 ? $"{end.Failed:N0} of {files} did not go" : message ?? "it could not be done"),
+            }, started, DateTimeOffset.UtcNow - started, end.Done, problem: state == JobStates.Failed);
+        }
     }
 
     /// <summary>One try of the job. Returns why it could not get through (to be tried again), or null.</summary>

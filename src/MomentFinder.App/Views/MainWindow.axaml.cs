@@ -924,9 +924,16 @@ public partial class MainWindow : Window
 
     // ---- folders that live in the cloud: uploading into them, moving and deleting ----
 
+    /// <summary>The uploads and changes in the cloud: in the list of what is going on, brought into sight.</summary>
     private void OnShowCloudJobs(object? sender, RoutedEventArgs e)
     {
-        if (_vm != null) ShowOverlay(new CloudJobsPanel(_vm.CloudJobs));
+        if (_vm != null) ShowOverlay(new ActivityPanel(_vm.Activity, jobs: true));
+    }
+
+    /// <summary>Everything done in the background: now, next and before.</summary>
+    private void OnShowActivity(object? sender, RoutedEventArgs e)
+    {
+        if (_vm != null) ShowOverlay(new ActivityPanel(_vm.Activity));
     }
 
     /// <summary>The folder a menu was opened on: a source in the sidebar, a folder in the tree.</summary>

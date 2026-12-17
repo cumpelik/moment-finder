@@ -1,0 +1,174 @@
+<!-- Shown over the main window (see IOverlayPanel) -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mi="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             xmlns:vm="clr-namespace:MomentFinder.App.ViewModels"
+             x:Class="MomentFinder.App.Views.ActivityPanel"
+             x:DataType="vm:ActivityViewModel"
+             MaxWidth="860" VerticalAlignment="Center">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.warn">
+            <Setter Property="Foreground" Value="#F59E0B" />
+        </Style>
+        <Style Selector="TextBlock.part">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,12,0,0" />
+        </Style>
+    </UserControl.Styles>
+
+    <Border Background="{DynamicResource AppBackgroundBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"
+            CornerRadius="8" BoxShadow="0 8 32 0 #80000000" ClipToBounds="True">
+    <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="What is going on" FontSize="20" FontWeight="SemiBold" Margin="24,20,24,0" />
+        <Border DockPanel.Dock="Bottom" Padding="24,12" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AppBorderBrush}">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center"
+                           Text="MomentFinder can be closed meanwhile: the work goes on where it stopped when it starts again. What is paused stays paused until you continue it or restart MomentFinder." />
+                <Button Grid.Column="1" Click="OnClose" Padding="20,6" Margin="12,0,0,0">Close</Button>
+            </Grid>
+        </Border>
+        <ScrollViewer>
+            <StackPanel Margin="24,8,24,16" Spacing="8">
+                <StackPanel.DataTemplates>
+                    <!-- One kind of work: what it does or what waits, how far, and its own Pause -->
+                    <DataTemplate DataType="vm:WorkRow">
+                        <Border Classes="card" Padding="14,10" Margin="0,0,0,8">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <mi:MaterialIcon Kind="{Binding Icon}" Width="20" Height="20" Margin="0,0,12,0" VerticalAlignment="Top" />
+                                <StackPanel Grid.Column="1" Spacing="6">
+                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Classes.warn="{Binding Attention}"
+                                               IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Top" IsVisible="{Binding CanPause}"
+                                        Content="{Binding PauseText}" ToolTip.Tip="{Binding PauseTip}"
+                                        Command="{Binding $parent[UserControl].((vm:ActivityViewModel)DataContext).TogglePauseCommand}" CommandParameter="{Binding}" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </StackPanel.DataTemplates>
+
+                <TextBlock Classes="part" Text="Now" />
+                <TextBlock Classes="muted" Text="Nothing runs now." IsVisible="{Binding !HasNow}" />
+                <ItemsControl ItemsSource="{Binding Now}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="vm:WorkRow">
+                            <Border Classes="card" Padding="14,10" Margin="0,0,0,8">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <mi:MaterialIcon Kind="{Binding Icon}" Width="20" Height="20" Margin="0,0,12,0" VerticalAlignment="Top" />
+                                    <StackPanel Grid.Column="1" Spacing="6">
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <ProgressBar Value="{Binding Percent}" Minimum="0" Maximum="100" IsIndeterminate="{Binding !ProgressKnown}" />
+                                        <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Top" IsVisible="{Binding CanPause}"
+                                            Content="{Binding PauseText}" ToolTip.Tip="{Binding PauseTip}"
+                                            Command="{Binding $parent[UserControl].((vm:ActivityViewModel)DataContext).TogglePauseCommand}" CommandParameter="{Binding}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Classes="part" Text="Next" />
+                <TextBlock Classes="muted" Text="Nothing waits." IsVisible="{Binding !HasNext}" />
+                <TextBlock Classes="muted small" TextWrapping="Wrap" IsVisible="{Binding HasNext}"
+                           Text="The pictures are worked on from the top down: a step goes on when the ones above it are done or paused. Within a step the newest photos and videos go first. Pause a step and the one after it comes sooner. Who is who also runs in between for a moment: at the start, and right after you name someone." />
+                <ItemsControl ItemsSource="{Binding Next}" />
+
+                <!-- The cloud's work when it does not run: on its own schedule, it waits for nothing above -->
+                <StackPanel Spacing="8" IsVisible="{Binding HasAlongside}">
+                    <TextBlock Classes="part" Text="Alongside" />
+                    <TextBlock Classes="muted small" TextWrapping="Wrap"
+                               Text="These go on their own schedule, beside the work on the pictures: they do not wait for it." />
+                    <ItemsControl ItemsSource="{Binding Alongside}" />
+                </StackPanel>
+
+                <!-- What the user asked to be done in the cloud, one by one, with what did not go -->
+                <StackPanel x:Name="JobsSection" Spacing="8" IsVisible="{Binding Jobs.HasJobs}">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Classes="part" Text="Uploads and changes in the cloud" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Command="{Binding Jobs.ClearDoneCommand}" IsVisible="{Binding Jobs.HasDone}" VerticalAlignment="Bottom"
+                                ToolTip.Tip="Takes the finished ones off this list; what they did stays done">Clear the finished ones</Button>
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding Jobs.Rows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="vm:JobRow">
+                                <Border Classes="card" Padding="16" Margin="0,0,0,12">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
+                                            <Panel Margin="0,0,10,0" VerticalAlignment="Top">
+                                                <mi:MaterialIcon Kind="ClockOutline" Width="20" Height="20" />
+                                                <!-- The state's own picture covers the waiting one -->
+                                                <Border Background="{DynamicResource AppBackgroundBrush}" IsVisible="{Binding Running}">
+                                                    <mi:MaterialIcon Kind="CloudSyncOutline" Width="20" Height="20" />
+                                                </Border>
+                                                <Border Background="{DynamicResource AppBackgroundBrush}" IsVisible="{Binding Done}">
+                                                    <mi:MaterialIcon Kind="CheckCircleOutline" Width="20" Height="20" Foreground="#22C55E" />
+                                                </Border>
+                                                <Border Background="{DynamicResource AppBackgroundBrush}" IsVisible="{Binding Attention}">
+                                                    <mi:MaterialIcon Kind="AlertCircleOutline" Width="20" Height="20" Foreground="#F59E0B" />
+                                                </Border>
+                                            </Panel>
+                                            <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                            <Button Grid.Column="2" Margin="8,0,0,0" IsVisible="{Binding CanRetry}" Content="{Binding RetryText}"
+                                                    Command="{Binding $parent[UserControl].((vm:ActivityViewModel)DataContext).Jobs.RetryCommand}" CommandParameter="{Binding}" />
+                                            <Button Grid.Column="3" Margin="8,0,0,0" IsVisible="{Binding CanStop}"
+                                                    ToolTip.Tip="Stops it; what is done stays done, and it can go on later"
+                                                    Command="{Binding $parent[UserControl].((vm:ActivityViewModel)DataContext).Jobs.StopCommand}" CommandParameter="{Binding}">Stop</Button>
+                                            <Button Grid.Column="4" Margin="8,0,0,0" IsVisible="{Binding CanRemove}"
+                                                    ToolTip.Tip="Takes it off this list; what it did stays done"
+                                                    Command="{Binding $parent[UserControl].((vm:ActivityViewModel)DataContext).Jobs.RemoveCommand}" CommandParameter="{Binding}">Remove from the list</Button>
+                                        </Grid>
+                                        <ProgressBar Value="{Binding Percent}" Minimum="0" Maximum="100" IsVisible="{Binding Running}" />
+                                        <TextBlock Text="{Binding StateText}" TextWrapping="Wrap" Classes.warn="{Binding Attention}" />
+                                        <Border BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="4" MaxHeight="220"
+                                                IsVisible="{Binding HasFailed}">
+                                            <ScrollViewer>
+                                                <StackPanel>
+                                                    <ItemsControl ItemsSource="{Binding Failed}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate DataType="vm:FailedFileRow">
+                                                                <StackPanel Margin="10,6">
+                                                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                                                                    <TextBlock Classes="muted small" Text="{Binding Why}" TextWrapping="Wrap" />
+                                                                </StackPanel>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <TextBlock Classes="muted small" Margin="10,2,10,8" Text="{Binding MoreFailed}"
+                                                               IsVisible="{Binding MoreFailed, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                                </StackPanel>
+                                            </ScrollViewer>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <TextBlock Classes="part" Text="Before" />
+                <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding !HasHistory}"
+                           Text="Nothing yet. What the work made (thumbnails, search, people, backups, uploads) and what did not go shows here, also after a restart." />
+                <ItemsControl ItemsSource="{Binding History}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="vm:HistoryRow">
+                            <Grid ColumnDefinitions="110,Auto,*,Auto" Margin="0,3">
+                                <TextBlock Classes="muted" Text="{Binding When}" VerticalAlignment="Top" />
+                                <Panel Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Top">
+                                    <mi:MaterialIcon Kind="CheckCircleOutline" Width="16" Height="16" Foreground="#22C55E" IsVisible="{Binding !Problem}" />
+                                    <mi:MaterialIcon Kind="AlertCircleOutline" Width="16" Height="16" Foreground="#F59E0B" IsVisible="{Binding Problem}" />
+                                </Panel>
+                                <TextBlock Grid.Column="2" Text="{Binding Title}" TextWrapping="Wrap" Classes.warn="{Binding Problem}" />
+                                <TextBlock Grid.Column="3" Classes="muted" Text="{Binding Took}" Margin="12,0,0,0" VerticalAlignment="Top" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+    </Border>
+</UserControl>

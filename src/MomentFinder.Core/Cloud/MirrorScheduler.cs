@@ -1,4 +1,5 @@
 using MomentFinder.Data;
+using MomentFinder.Library;
 
 namespace MomentFinder.Cloud;
 
@@ -29,6 +30,27 @@ public sealed class MirrorScheduler : IDisposable
     public static string MergeKey(long sourceId) => $"merge:{sourceId}";
     /// <summary>A backup found the folder changed, or a folder cloned to the cloud: the library scans again.</summary>
     public event Action? FoldersChanged;
+
+    /// <summary>Where what was backed up, cloned or added goes for the history (null: not kept).</summary>
+    public ActivityLog? Log { get; set; }
+
+    /// <summary>The last problem said in the history for each backup: the same one is not said again at every try.</summary>
+    private readonly Dictionary<string, string> _saidProblem = [];
+
+    private void Said(string key, string title, DateTimeOffset started, long items = 0)
+    {
+        _saidProblem.Remove(key);
+        Log?.Add(WorkStage.Backups, title, started, DateTimeOffset.UtcNow - started, items);
+    }
+
+    private void SaidProblem(string key, string title, string why, DateTimeOffset started)
+    {
+        if (_saidProblem.TryGetValue(key, out var said) && said == why) return;
+        _saidProblem[key] = why;
+        Log?.Add(WorkStage.Backups, $"{title} ({why.Split('\n')[0].Trim()})", started, DateTimeOffset.UtcNow - started, problem: true);
+    }
+
+    private static string Files(int n) => n == 1 ? "1 file" : $"{n:N0} files";
 
     public MirrorScheduler(CloudService cloud, Database db)
     {
@@ -127,6 +149,7 @@ public sealed class MirrorScheduler : IDisposable
         var due = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - last > IntervalHours * 3600_000;
         if (!due && !_backupRequested) return;
         StatusChanged?.Invoke($"Backing up the library to {cloud.Name}...");
+        var started = DateTimeOffset.UtcNow;
         using var run = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lock (_requested)
         {
@@ -138,9 +161,11 @@ public sealed class MirrorScheduler : IDisposable
             await _cloud.Backup.RunAsync(cloud, full: true,
                 new Progress<string>(what => StatusChanged?.Invoke($"Backing up the library to {cloud.Name}: {what}")), run.Token);
             _backupRequested = false;
+            Said("backup", $"Backed up the library to {cloud.Name}", started);
         }
-        catch (RcloneException)
+        catch (RcloneException e)
         {
+            SaidProblem("backup", $"The library could not be backed up to {cloud.Name}", e.Message, started);
             // Recorded as the backup's last result; tried again at the next interval, not every ten minutes.
             _backupRequested = false;
             _db.SetSetting("backup_tried_at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString());
@@ -168,6 +193,7 @@ public sealed class MirrorScheduler : IDisposable
             if (_paused) return;
             var key = MergeKey(job.SourceId);
             StatusChanged?.Invoke($"Adding {job.SourceName} to {job.TargetName}...");
+            var started = DateTimeOffset.UtcNow;
             using var run = CancellationTokenSource.CreateLinkedTokenSource(ct);
             lock (_requested)
             {
@@ -176,15 +202,17 @@ public sealed class MirrorScheduler : IDisposable
             }
             try
             {
-                await _cloud.MergeAsync(job.SourceId, new Progress<Rclone.CopyProgress>(p =>
+                var merged = await _cloud.MergeAsync(job.SourceId, new Progress<Rclone.CopyProgress>(p =>
                 {
                     StatusChanged?.Invoke($"Adding {job.SourceName} to {job.TargetName}: {p.Percent}% ({p.Text})");
                     Copying?.Invoke(key, p);
                 }), run.Token);
                 FoldersChanged?.Invoke();
+                if (merged.Uploaded > 0) Said(key, $"Added {job.SourceName} to {job.TargetName}: {Files(merged.Uploaded)} uploaded", started, merged.Uploaded);
             }
             catch (Exception e) when (e is RcloneException or InvalidOperationException or IOException)
             {
+                SaidProblem(key, $"{job.SourceName} could not be added to {job.TargetName}", e.Message, started);
                 // Recorded in the job's last result; tried again at the next round.
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -235,6 +263,7 @@ public sealed class MirrorScheduler : IDisposable
                     if (mirror == null) continue;
                     var doing = _cloud.MoveRequested(id) ? "Cloning" : "Backing up";
                     StatusChanged?.Invoke($"{doing} {mirror.SourceName} to {mirror.CloudName}...");
+                    var started = DateTimeOffset.UtcNow;
                     using var run = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     lock (_requested)
                     {
@@ -249,6 +278,16 @@ public sealed class MirrorScheduler : IDisposable
                             Copying?.Invoke(MirrorKey(id), p);
                         }), run.Token);
                         if (result.Moved + result.Gone > 0) FoldersChanged?.Invoke();
+                        // In the history when something went, or the first time; the hourly look that finds nothing is not.
+                        var key = MirrorKey(id);
+                        if (result.Uploaded + result.Moved + result.Gone > 0 || mirror.LastRunAt == null)
+                        {
+                            var parts = new List<string> { $"{Files(result.Uploaded)} uploaded" };
+                            if (result.Moved > 0) parts.Add($"{result.Moved:N0} moved");
+                            if (result.Gone > 0) parts.Add($"{result.Gone:N0} deleted here wait for your word");
+                            Said(key, $"Backed up {mirror.SourceName} to {mirror.CloudName}: {string.Join(", ", parts)}", started, result.Uploaded);
+                        }
+                        else _saidProblem.Remove(key);
                         // All of it is in the cloud now: the folder moves there, if the user asked for it.
                         if (_cloud.MoveRequested(id) && _cloud.Mirrors().FirstOrDefault(m => m.Id == id) is { Gone: 0 })
                         {
@@ -256,10 +295,12 @@ public sealed class MirrorScheduler : IDisposable
                             await _cloud.MoveToCloudAsync(id, null, run.Token);
                             _cloud.RequestMoveToCloud(id, false);
                             FoldersChanged?.Invoke();
+                            Said(key, $"Cloned {mirror.SourceName} to {mirror.CloudName}", started);
                         }
                     }
                     catch (Exception e) when (e is RcloneException or InvalidOperationException)
                     {
+                        SaidProblem(MirrorKey(id), $"{doing} {mirror.SourceName} to {mirror.CloudName} did not go", e.Message, started);
                         // Recorded in the mirror's last result; tried again at the next interval.
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)

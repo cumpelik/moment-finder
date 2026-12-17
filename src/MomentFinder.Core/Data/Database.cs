@@ -314,6 +314,20 @@ public sealed class Database
         // 20: a file of a folder in the cloud known only from the listing (its name, size and the date its path
         // says): shown at once, read later. Thumbnails, analysis and the other computers wait until it is read.
         "ALTER TABLE media ADD COLUMN listed INTEGER NOT NULL DEFAULT 0;",
+        // 21: what the background work of this computer did (ActivityLog), for the list of what is going on: what
+        // was made and how long it took (seconds of real work, which also tells how long the next one will take),
+        // and what did not go. Only the newest few hundred are kept.
+        """
+        CREATE TABLE activity(
+            id INTEGER PRIMARY KEY,
+            stage TEXT NOT NULL,
+            title TEXT NOT NULL,
+            started_at INTEGER NOT NULL,
+            ended_at INTEGER NOT NULL,
+            seconds INTEGER NOT NULL DEFAULT 0,
+            items INTEGER NOT NULL DEFAULT 0,
+            problem INTEGER NOT NULL DEFAULT 0);
+        """,
     ];
 
     /// <summary>

@@ -68,35 +68,46 @@
 
     <Panel>
     <DockPanel>
-        <!-- Status bar: background work and the AI model -->
+        <!-- Status bar: background work and the AI model. Its tips show above it: at the bottom of the screen a tip
+             under the pointer is pushed back over it, and the click meant for the button only closed the tip. -->
         <Border DockPanel.Dock="Bottom" Background="{DynamicResource ToolbarBackgroundBrush}"
                 BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0" Padding="10,4">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto">
-                <Button Grid.Column="0" Classes="icon" Command="{Binding TogglePauseCommand}"
-                        ToolTip.Tip="Pause / continue all background work: reading the folders, the analysis and the backups to the cloud">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+                <Button Grid.Column="0" Classes="icon" Command="{Binding TogglePauseCommand}" ToolTip.Placement="Top"
+                        ToolTip.Tip="Pause / continue all background work: reading the folders, the analysis and the backups to the cloud. Single parts are paused in the list on the right.">
                     <Panel>
-                        <mi:MaterialIcon Kind="Pause" IsVisible="{Binding !IndexerPaused}" />
-                        <mi:MaterialIcon Kind="Play" IsVisible="{Binding IndexerPaused}" />
+                        <mi:MaterialIcon Kind="Pause" IsVisible="{Binding !Activity.AllPaused}" />
+                        <mi:MaterialIcon Kind="Play" IsVisible="{Binding Activity.AllPaused}" />
                     </Panel>
                 </Button>
-                <TextBlock x:Name="IndexerLine" Grid.Column="1" Classes="muted small" Text="{Binding IndexerText}" VerticalAlignment="Center" Margin="4,0,10,0" />
-                <ProgressBar Grid.Column="2" Width="160" Value="{Binding IndexerProgress}" IsVisible="{Binding IndexerBusy}"
-                             IsIndeterminate="{Binding !IndexerProgressKnown}"
-                             VerticalAlignment="Center" />
-                <DockPanel Grid.Column="3" Margin="10,0">
-                    <!-- What the user asked to be done in the cloud: always in sight while there is any -->
-                    <Button DockPanel.Dock="Left" Classes="icon" Click="OnShowCloudJobs" IsVisible="{Binding CloudJobs.HasJobs}" MaxWidth="720"
-                            Margin="0,0,10,0" VerticalAlignment="Center"
-                            ToolTip.Tip="Uploads and changes in the cloud: how far they are, and what did not go. Click for the list.">
-                        <DockPanel>
-                            <mi:MaterialIcon DockPanel.Dock="Left" Kind="CloudUploadOutline" Margin="0,0,6,0" IsVisible="{Binding !CloudJobs.Attention}" />
-                            <mi:MaterialIcon DockPanel.Dock="Left" Kind="CloudAlertOutline" Margin="0,0,6,0" Foreground="#F59E0B" IsVisible="{Binding CloudJobs.Attention}" />
-                            <TextBlock Classes="small" Text="{Binding CloudJobs.BarText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <!-- The short form of what is going on; a click opens the whole of it (now, next, before) -->
+                <Button Grid.Column="1" Classes="icon" Click="OnShowActivity" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" ToolTip.Placement="Top"
+                        ToolTip.Tip="Everything MomentFinder does in the background: what runs now, what comes next and what was done. Click to see it all.">
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+                        <TextBlock x:Name="IndexerLine" Grid.Column="0" Classes="muted small" Text="{Binding IndexerText}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <ProgressBar Grid.Column="1" Width="160" Value="{Binding IndexerProgress}" IsVisible="{Binding IndexerBusy}"
+                                     IsIndeterminate="{Binding !IndexerProgressKnown}"
+                                     VerticalAlignment="Center" />
+                        <DockPanel Grid.Column="2" Margin="10,0">
+                            <!-- What the user asked to be done in the cloud: always in sight while there is any -->
+                            <DockPanel DockPanel.Dock="Left" IsVisible="{Binding CloudJobs.HasJobs}" MaxWidth="720" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <mi:MaterialIcon DockPanel.Dock="Left" Kind="CloudUploadOutline" Margin="0,0,6,0" IsVisible="{Binding !CloudJobs.Attention}" />
+                                <mi:MaterialIcon DockPanel.Dock="Left" Kind="CloudAlertOutline" Margin="0,0,6,0" Foreground="#F59E0B" IsVisible="{Binding CloudJobs.Attention}" />
+                                <TextBlock Classes="small" Text="{Binding CloudJobs.BarText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock Classes="muted small" Text="{Binding MirrorText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         </DockPanel>
-                    </Button>
-                    <TextBlock Classes="muted small" Text="{Binding MirrorText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                </DockPanel>
-                <TextBlock Grid.Column="4" Classes="muted small" Text="{Binding ModelText}" VerticalAlignment="Center"
+                        <Border Grid.Column="3" Classes="card" Padding="8,2" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <mi:MaterialIcon Kind="PauseCircleOutline" Foreground="#F59E0B" IsVisible="{Binding Activity.SomePaused}" />
+                                <mi:MaterialIcon Kind="FormatListBulleted" IsVisible="{Binding !Activity.SomePaused}" />
+                                <TextBlock Classes="small" Text="{Binding Activity.Summary}" VerticalAlignment="Center" />
+                                <mi:MaterialIcon Kind="ChevronUp" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Button>
+                <TextBlock Grid.Column="2" Classes="muted small" Text="{Binding ModelText}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" Margin="10,0" IsVisible="{Binding !CanDownloadModel}" />
             </Grid>
         </Border>

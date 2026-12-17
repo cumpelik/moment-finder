@@ -32,6 +32,8 @@ public sealed class LibraryHost : IDisposable
     public CloudJobs Jobs { get; }
     /// <summary>The library shared with the other computers that use it: changes go out and come in.</summary>
     public MomentFinder.Sync.LibrarySync Sync { get; }
+    /// <summary>What the background work did (the history of What is going on).</summary>
+    public ActivityLog Activity { get; }
     /// <summary>Copying the library of another computer here (put in place at the next start).</summary>
     public LibraryRestore Restore { get; }
     public PeopleModel? PeopleModel { get; private set; }
@@ -74,6 +76,8 @@ public sealed class LibraryHost : IDisposable
         Sync.Content.Coming = Indexer.SharedContentComing;
         // At most a minute: offline, the library is worked on with what is here.
         Indexer.BeforeWork = ct => Sync.FirstRound.WaitAsync(TimeSpan.FromSeconds(60), ct);
+        Activity = new ActivityLog(Db);
+        Indexer.Log = Mirrors.Log = Jobs.Log = Sync.Log = Activity;
         Models = new ModelManager(Paths.ModelDir);
         People = new PeopleRepository(Db);
         Identity = new IdentityService(People);

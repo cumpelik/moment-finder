@@ -14,7 +14,8 @@ public enum IndexerPhase
     People,
 }
 
-public sealed record IndexerStatus(IndexerPhase Phase, string Message, int Done, int Total, bool Paused);
+/// <summary>What the indexer does now; Stage says which of its steps it is (None while it does nothing).</summary>
+public sealed record IndexerStatus(IndexerPhase Phase, string Message, int Done, int Total, bool Paused, WorkStage Stage = WorkStage.None);
 
 /// <summary>
 /// Background work after a source is added or rescanned: read new files, make thumbnails, run the image analysis.
@@ -166,8 +167,83 @@ public sealed class Indexer : IDisposable
     private void Report(IndexerStatus status)
     {
         Status = status;
+        _runs?.Seen(status.Phase == IndexerPhase.Idle ? WorkStage.None : status.Stage, status.Done, status.Total);
         StatusChanged?.Invoke(status);
     }
+
+    private ActivityLog? _log;
+    private StageRuns? _runs;
+
+    /// <summary>Where what was done goes for the history (null: not kept, the command line).</summary>
+    public ActivityLog? Log
+    {
+        get => _log;
+        set
+        {
+            _log = value;
+            _runs = value == null ? null : new StageRuns(value);
+        }
+    }
+
+    private string? _lastError;
+
+    // ---- pausing single steps ----
+
+    /// <summary>The steps the user can hold back, so the others (or the cloud) get on sooner.</summary>
+    public static readonly WorkStage[] Steps =
+        [WorkStage.Reading, WorkStage.Thumbnails, WorkStage.Search, WorkStage.People, WorkStage.Matching, WorkStage.Videos360];
+
+    private readonly HashSet<WorkStage> _pausedSteps = [];
+
+    /// <summary>This step is held back by itself (Paused holds back all of them).</summary>
+    public bool IsPaused(WorkStage step)
+    {
+        lock (_pausedSteps) return _pausedSteps.Contains(step);
+    }
+
+    /// <summary>
+    /// Holds one step back or lets it go on. What it is doing stops after the item it works on (reading a folder and
+    /// a 360 copy at once, they go on from where they were), and the next step that has work goes on meanwhile.
+    /// </summary>
+    public void Pause(WorkStage step, bool paused)
+    {
+        lock (_pausedSteps)
+        {
+            if (!(paused ? _pausedSteps.Add(step) : _pausedSteps.Remove(step))) return;
+        }
+        if (paused)
+        {
+            try
+            {
+                if (step == WorkStage.Reading) _scanCts?.Cancel();
+                if (step == WorkStage.Videos360) _proxyCts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Just finished by itself.
+            }
+        }
+        Report(Status);
+        _wake.Release();
+    }
+
+    /// <summary>Folders wait to be read (asked for, or left out while files were being put into them).</summary>
+    public bool ReadingWaits
+    {
+        get
+        {
+            lock (_scanSources) return _scanRequested || _scanSources.Count > 0 || _scanLater.Count > 0;
+        }
+    }
+
+    /// <summary>The people are matched again once the steps before it are done.</summary>
+    public bool MatchingWaits => _identityDirty && _identity != null;
+
+    /// <summary>The search model is there (the step that learns what is in the pictures runs).</summary>
+    public bool HasSearch => _sceneModel != null;
+
+    /// <summary>The people models are there.</summary>
+    public bool HasPeople => _people != null;
 
     /// <summary>
     /// Waited for before any work: in a shared library, the first exchange with the other computers (what they made
@@ -182,7 +258,7 @@ public sealed class Indexer : IDisposable
         try { Cloud.MediaFiles.TrimCache(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         if (BeforeWork != null)
         {
-            Report(new IndexerStatus(IndexerPhase.Scanning, "Taking in what the other computers of the library did", 0, 0, false));
+            Report(new IndexerStatus(IndexerPhase.Scanning, "Taking in what the other computers of the library did", 0, 0, false, WorkStage.Shared));
             try
             {
                 await BeforeWork(ct);
@@ -198,7 +274,12 @@ public sealed class Indexer : IDisposable
             {
                 if (!await StepAsync(ct))
                 {
-                    Report(new IndexerStatus(IndexerPhase.Idle, _paused ? "Paused: press the button on the left to go on" : "Everything is ready", 0, 0, _paused));
+                    bool held;
+                    lock (_pausedSteps) held = _pausedSteps.Count > 0;
+                    Report(new IndexerStatus(IndexerPhase.Idle,
+                        _paused ? "Paused: press the button on the left to go on"
+                        : held ? "Everything else is ready; some of the work is paused"
+                        : "Everything is ready", 0, 0, _paused));
                     // Everything is analyzed: cloud files fetched for it may leave the cache.
                     Cloud.MediaFiles.TrimCache();
                     await _wake.WaitAsync(ct);
@@ -211,6 +292,9 @@ public sealed class Indexer : IDisposable
             catch (Exception e)
             {
                 Report(new IndexerStatus(IndexerPhase.Idle, "Error: " + e.Message, 0, 0, _paused));
+                // Said once, not every ten seconds it is tried again.
+                if (e.Message != _lastError) _log?.Add(WorkStage.None, "The work stopped: " + e.Message, DateTimeOffset.UtcNow, TimeSpan.Zero, problem: true);
+                _lastError = e.Message;
                 await Task.Delay(TimeSpan.FromSeconds(10), ct);
             }
         }
@@ -223,21 +307,25 @@ public sealed class Indexer : IDisposable
         // What the other computers of the library made already comes first: a whole library of it is here in minutes
         // and can be looked at and searched then. Reading new files from the cloud may take hours.
         if (await SharedBatchAsync(ct)) return true;
-        if (_scanRequested)
+        var reading = !IsPaused(WorkStage.Reading);
+        if (reading && _scanRequested)
         {
             _scanRequested = false;
             lock (_scanSources) _scanSources.Clear();
             await ScanAllAsync(null, ct);
             return true;
         }
-        long[] only;
-        lock (_scanSources)
+        long[] only = [];
+        if (reading)
         {
-            // Left out of a scan while the user's changes were working in them: read now that those are done.
-            _scanSources.UnionWith(_scanLater.Where(id => Busy?.Invoke(id) != true).ToList());
-            _scanLater.ExceptWith(_scanSources);
-            only = [.. _scanSources];
-            _scanSources.Clear();
+            lock (_scanSources)
+            {
+                // Left out of a scan while the user's changes were working in them: read now that those are done.
+                _scanSources.UnionWith(_scanLater.Where(id => Busy?.Invoke(id) != true).ToList());
+                _scanLater.ExceptWith(_scanSources);
+                only = [.. _scanSources];
+                _scanSources.Clear();
+            }
         }
         if (only.Length > 0)
         {
@@ -246,10 +334,14 @@ public sealed class Indexer : IDisposable
         }
         // Named or corrected by the user: matched again between the batches of a long analysis (at most twice a
         // minute, a review gives many answers in a row), so the names show while the library is still being analyzed.
-        var wanted = _identityWanted && DateTime.UtcNow - _lastIdentity > TimeSpan.FromSeconds(30);
-        if (!wanted && (TwinBatch() || await ThumbnailBatchAsync(ct) || await AnalysisBatchAsync(ct) || await PeopleBatchAsync(ct)))
+        // A step the user held back is left out: the next one with work goes on meanwhile.
+        var matching = !IsPaused(WorkStage.Matching);
+        var wanted = matching && _identityWanted && DateTime.UtcNow - _lastIdentity > TimeSpan.FromSeconds(30);
+        if (!wanted && (!IsPaused(WorkStage.Thumbnails) && (TwinBatch() || await ThumbnailBatchAsync(ct)) ||
+                        !IsPaused(WorkStage.Search) && await AnalysisBatchAsync(ct) ||
+                        !IsPaused(WorkStage.People) && await PeopleBatchAsync(ct)))
             return true;
-        if (_identityDirty && _identity != null)
+        if (matching && _identityDirty && _identity != null)
         {
             _identityDirty = false;
             _identityWanted = false;
@@ -257,7 +349,7 @@ public sealed class Indexer : IDisposable
             await MatchPeopleAsync(ct);
             return true;
         }
-        if (Proxies360 && await Proxy360BatchAsync(ct)) return true;
+        if (Proxies360 && !IsPaused(WorkStage.Videos360) && await Proxy360BatchAsync(ct)) return true;
         return false;
     }
 
@@ -275,7 +367,7 @@ public sealed class Indexer : IDisposable
     {
         var total = (int)_repo.Stats(AnalysisVersion).Total;
         Report(new IndexerStatus(IndexerPhase.Thumbnails, "Taking thumbnails and search data the other computers of the library made already",
-            Math.Max(0, total - left), total, false));
+            Math.Max(0, total - left), total, false, WorkStage.Shared));
     }
 
     private async Task<bool> SharedBatchAsync(CancellationToken ct)
@@ -308,11 +400,11 @@ public sealed class Indexer : IDisposable
             .Where(v => Fisheye360.IsDualFisheye(v.RelPath) && Cloud.MediaFiles.IsLocal(v)).ToList();
         var videos = all360.Where(v => !_proxyFailed.Contains(v.Id) && Proxy360.Ready(v) == null).ToList();
         if (videos.Count == 0) return false;
-        Report(new IndexerStatus(IndexerPhase.Analysis, "Preparing 360 videos for smooth playing", all360.Count - videos.Count, all360.Count, false));
+        Report(new IndexerStatus(IndexerPhase.Analysis, "Preparing 360 videos for smooth playing", all360.Count - videos.Count, all360.Count, false, WorkStage.Videos360));
         using var cts = _proxyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var made = await Proxy360.GetAsync(videos[0], cts.Token);
         _proxyCts = null;
-        if (cts.IsCancellationRequested) return !_paused;
+        if (cts.IsCancellationRequested) return !_paused && !IsPaused(WorkStage.Videos360);
         if (made == null) _proxyFailed.Add(videos[0].Id);
         return true;
     }
@@ -365,20 +457,22 @@ public sealed class Indexer : IDisposable
                 continue;
             }
             ScanningSourceId = source.Id;
-            Report(new IndexerStatus(IndexerPhase.Scanning, $"Looking for new photos and videos in {source.Name}", 0, 0, false));
+            var started = DateTimeOffset.UtcNow;
+            Report(new IndexerStatus(IndexerPhase.Scanning, $"Looking for new photos and videos in {source.Name}", 0, 0, false, WorkStage.Reading));
             // What a long scan found so far shows while it runs (a cloud folder of thousands of photos takes a while).
             var progress = new Progress<string>(m =>
             {
                 var count = System.Text.RegularExpressions.Regex.Match(m, @"(\d+)/(\d+)$");
                 Report(count.Success
-                    ? new IndexerStatus(IndexerPhase.Scanning, m[..count.Index].TrimEnd(' ', ':'), int.Parse(count.Groups[1].Value), int.Parse(count.Groups[2].Value), false)
-                    : new IndexerStatus(IndexerPhase.Scanning, m, 0, 0, false));
+                    ? new IndexerStatus(IndexerPhase.Scanning, m[..count.Index].TrimEnd(' ', ':'), int.Parse(count.Groups[1].Value), int.Parse(count.Groups[2].Value), false, WorkStage.Reading)
+                    : new IndexerStatus(IndexerPhase.Scanning, m, 0, 0, false, WorkStage.Reading));
                 LibraryChanged?.Invoke();
             });
             try
             {
-                await _scanner.ScanAsync(source, progress, ct);
+                var found = await _scanner.ScanAsync(source, progress, ct);
                 _scanFailed.TryRemove(source.Id, out _);
+                LogRead(source, found, started);
                 // A folder that lives in the cloud: the other computers learn what was found in it.
                 if (source.Kind == SourceKinds.Cloud) MomentFinder.Sync.Catalog.Publish(_repo.Db, source.Id);
             }
@@ -389,8 +483,12 @@ public sealed class Indexer : IDisposable
             catch (Exception e) when (e is Cloud.RcloneException or IOException)
             {
                 // One folder the cloud did not answer for: the others are read anyway, this one at the next scan.
-                _scanFailed[source.Id] = e.Message.Split('\n')[0].Trim();
-                Report(new IndexerStatus(IndexerPhase.Scanning, $"{source.Name} could not be read now ({e.Message}); it is tried again later", 0, 0, false));
+                var why = e.Message.Split('\n')[0].Trim();
+                // Said in the history when it starts (or the reason changes), not at every hourly try.
+                if (ScanFailure(source.Id) != why)
+                    _log?.Add(WorkStage.Reading, $"{source.Name} could not be read ({why})", started, DateTimeOffset.UtcNow - started, problem: true);
+                _scanFailed[source.Id] = why;
+                Report(new IndexerStatus(IndexerPhase.Scanning, $"{source.Name} could not be read now ({e.Message}); it is tried again later", 0, 0, false, WorkStage.Reading));
             }
             finally
             {
@@ -400,12 +498,25 @@ public sealed class Indexer : IDisposable
         }
     }
 
+    /// <summary>A folder was read: in the history when something was found, or when it took a while (the hourly look that finds nothing is not).</summary>
+    private void LogRead(Source source, ScanResult found, DateTimeOffset started)
+    {
+        var took = DateTimeOffset.UtcNow - started;
+        if (_log == null || found.Added + found.Changed + found.Missing + found.Moved == 0 && took < TimeSpan.FromMinutes(1)) return;
+        var parts = new List<string>();
+        if (found.Added > 0) parts.Add($"{found.Added:N0} new");
+        if (found.Changed > 0) parts.Add($"{found.Changed:N0} changed");
+        if (found.Moved > 0) parts.Add($"{found.Moved:N0} moved");
+        if (found.Missing > 0) parts.Add($"{found.Missing:N0} gone");
+        _log.Add(WorkStage.Reading, $"Read {source.Name}: " + (parts.Count == 0 ? "nothing new" : string.Join(", ", parts)), started, took, found.Added);
+    }
+
     /// <summary>Files known elsewhere in the library get their twin's thumbnail and analysis, without reading them.</summary>
     private bool TwinBatch()
     {
         var done = _twins.CopyBatch(_sceneIndex, 200);
         if (done == 0) return false;
-        Report(new IndexerStatus(IndexerPhase.Thumbnails, $"Copies of files it knows already: {done}", 0, 0, false));
+        Report(new IndexerStatus(IndexerPhase.Thumbnails, $"Copies of files it knows already: {done}", 0, 0, false, WorkStage.Thumbnails));
         LibraryChanged?.Invoke();
         return true;
     }
@@ -421,7 +532,7 @@ public sealed class Indexer : IDisposable
             {
                 await EnsureThumbnailAsync(item, token, regenerate: true);
                 var n = Interlocked.Increment(ref done);
-                Report(new IndexerStatus(IndexerPhase.Thumbnails, "Making thumbnails", n, (int)stats.Total, false));
+                Report(new IndexerStatus(IndexerPhase.Thumbnails, "Making thumbnails", n, (int)stats.Total, false, WorkStage.Thumbnails));
             });
         LibraryChanged?.Invoke();
         return true;
@@ -481,7 +592,7 @@ public sealed class Indexer : IDisposable
             var (lens0, lens1) = await Task.Run(() => Fisheye360.SplitSideBySide(RgbImage.Load(local, 2048)), ct);
             await Embed360Async(photo, local, [(0, lens0, lens1)], model, index, ct);
             _repo.SetAnalysisVersion(photo.Id, AnalysisVersion);
-            Report(new IndexerStatus(IndexerPhase.Analysis, "Learning what is in the pictures, for the search", ++done, (int)stats.Total, false));
+            Report(new IndexerStatus(IndexerPhase.Analysis, "Learning what is in the pictures, for the search", ++done, (int)stats.Total, false, WorkStage.Search));
         }
         var photos = batch.Where(i => !i.IsVideo && !Fisheye360.IsDualFisheye(i.FullPath)).ToList();
         if (photos.Count > 0)
@@ -493,20 +604,23 @@ public sealed class Indexer : IDisposable
                 _repo.SetAnalysisVersion(photos[i].Id, AnalysisVersion);
             }
             done += photos.Count;
-            Report(new IndexerStatus(IndexerPhase.Analysis, "Learning what is in the pictures, for the search", done, (int)stats.Total, false));
+            Report(new IndexerStatus(IndexerPhase.Analysis, "Learning what is in the pictures, for the search", done, (int)stats.Total, false, WorkStage.Search));
         }
 
         foreach (var video in batch.Where(i => i.IsVideo))
         {
-            if (_paused) break;
+            if (_paused || IsPaused(WorkStage.Search)) break;
             await AnalyzeVideoAsync(video, model, index, ct);
             _repo.SetAnalysisVersion(video.Id, AnalysisVersion);
-            Report(new IndexerStatus(IndexerPhase.Analysis, "Learning what is in the pictures, for the search", ++done, (int)stats.Total, false));
+            Report(new IndexerStatus(IndexerPhase.Analysis, "Learning what is in the pictures, for the search", ++done, (int)stats.Total, false, WorkStage.Search));
             // A video from the cloud is on this computer now: its people are looked for at once. Later the cache had
             // let it go and it came a second time (558 GB of camcorder videos were about 1.1 TB of downloads).
-            if (video.Remote != null && _people != null && Cloud.MediaFiles.LocalNow(video) != null && _repo.PeopleVersionOf(video.Id) < PeopleVersion)
+            if (video.Remote != null && _people != null && !IsPaused(WorkStage.People) && Cloud.MediaFiles.LocalNow(video) != null &&
+                _repo.PeopleVersionOf(video.Id) < PeopleVersion)
             {
-                Report(new IndexerStatus(IndexerPhase.People, "Looking for people in a video while it is on this computer", done, (int)stats.Total, false));
+                // Part of this step (it says how far this step is), not the people step: that one waits for its turn.
+                Report(new IndexerStatus(IndexerPhase.People, "Learning what is in the pictures, for the search, and the people of this video from the cloud while it is here",
+                    done, (int)stats.Total, false, WorkStage.Search));
                 await LookForPeopleAsync(video, ct);
             }
         }
@@ -539,10 +653,10 @@ public sealed class Indexer : IDisposable
             for (var i = 0; i < batch.Count; i++)
             {
                 var item = batch[i];
-                if (_paused) break;
+                if (_paused || IsPaused(WorkStage.People)) break;
                 await fetched[i];
                 await LookForPeopleAsync(item, ct);
-                Report(new IndexerStatus(IndexerPhase.People, "Looking for people in the pictures", ++done, (int)stats.Total, false));
+                Report(new IndexerStatus(IndexerPhase.People, "Looking for people in the pictures", ++done, (int)stats.Total, false, WorkStage.People));
             }
         }
         finally
@@ -552,7 +666,7 @@ public sealed class Indexer : IDisposable
             await Task.WhenAll(fetched);
         }
         _identityDirty = true;
-        if (_sinceIdentity >= 300 && _identity != null)
+        if (_sinceIdentity >= 300 && _identity != null && !IsPaused(WorkStage.Matching))
         {
             _sinceIdentity = 0;
             _identityDirty = false;
@@ -582,7 +696,7 @@ public sealed class Indexer : IDisposable
     /// <summary>The whole library matched to the people the user named, with every step of it said (a big library takes a while).</summary>
     private async Task MatchPeopleAsync(CancellationToken ct)
     {
-        void Say(string step) => Report(new IndexerStatus(IndexerPhase.People, "Who is who: " + char.ToLowerInvariant(step[0]) + step[1..], 0, 0, false));
+        void Say(string step) => Report(new IndexerStatus(IndexerPhase.People, "Who is who: " + char.ToLowerInvariant(step[0]) + step[1..], 0, 0, false, WorkStage.Matching));
         await Task.Run(() => _identity!.Recompute(Say), ct);
         _lastIdentity = DateTime.UtcNow;
     }

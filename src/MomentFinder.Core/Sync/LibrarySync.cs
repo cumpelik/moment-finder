@@ -4,6 +4,7 @@ using System.Text.Json;
 using Dapper;
 using MomentFinder.Cloud;
 using MomentFinder.Data;
+using MomentFinder.Library;
 
 namespace MomentFinder.Sync;
 
@@ -58,6 +59,9 @@ public sealed class LibrarySync : IDisposable
     public Task FirstRound => Enabled ? _firstRound.Task : Task.CompletedTask;
     public string? LastError { get; private set; }
 
+    /// <summary>Where the changes taken in go for the history (null: not kept).</summary>
+    public ActivityLog? Log { get; set; }
+
     /// <summary>Nothing goes out or comes in while paused (the pause button pauses all background work).</summary>
     public bool Paused { get; set; }
 
@@ -90,6 +94,7 @@ public sealed class LibrarySync : IDisposable
     {
         if (_cloud.BackupCloud is not { } cloud) return;
         await _round.WaitAsync(ct);
+        var started = DateTimeOffset.UtcNow;
         try
         {
             var root = Root(_cloud, cloud);
@@ -111,9 +116,14 @@ public sealed class LibrarySync : IDisposable
             LastSync = DateTimeOffset.UtcNow;
             LastError = null;
             StatusChanged?.Invoke(taken > 0 ? $"Took in {taken:N0} changes from the other computers" : "");
+            if (taken > 0) Log?.Add(WorkStage.Sync, $"Took in {taken:N0} changes from the other computers", started, DateTimeOffset.UtcNow - started, taken);
         }
         catch (Exception e) when (e is RcloneException or IOException or JsonException)
         {
+            // Said in the history when it starts (or the reason changes), not every minute it is tried again.
+            if (LastError != e.Message)
+                Log?.Add(WorkStage.Sync, "The changes could not be exchanged with the other computers: " + e.Message.Split('\n')[0].Trim(),
+                    started, DateTimeOffset.UtcNow - started, problem: true);
             LastError = e.Message;
             StatusChanged?.Invoke("The changes could not be exchanged with the other computers: " + e.Message);
         }
@@ -287,7 +297,7 @@ public sealed class LibrarySync : IDisposable
                 // What this computer sent is in it; what it took in from the others too, up to where it is.
                 s.Execute("DELETE FROM outbox");
                 // This computer's own work in the cloud is not part of the library.
-                s.Execute("DELETE FROM cloud_job; DELETE FROM upload_origin;");
+                s.Execute("DELETE FROM cloud_job; DELETE FROM upload_origin; DELETE FROM activity;");
                 s.Execute("""
                     INSERT INTO sync_seen(device, seq, last_file, last_seen) VALUES(@me, 0, @lastFile, @now)
                     ON CONFLICT(device) DO UPDATE SET last_file=excluded.last_file
