@@ -346,6 +346,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (SelectedSidebarItem is SidebarEntry now) _scope = now;
         OnPropertyChanged(nameof(IsCloudScope));
         OnPropertyChanged(nameof(ShowUploadPanel));
+        UpdateGuideButton();
     }
 
     /// <summary>The progress of clones and of folders being added to a cloud folder, by MirrorScheduler's keys.</summary>

@@ -79,7 +79,7 @@
                         <mi:MaterialIcon Kind="Play" IsVisible="{Binding IndexerPaused}" />
                     </Panel>
                 </Button>
-                <TextBlock Grid.Column="1" Classes="muted small" Text="{Binding IndexerText}" VerticalAlignment="Center" Margin="4,0,10,0" />
+                <TextBlock x:Name="IndexerLine" Grid.Column="1" Classes="muted small" Text="{Binding IndexerText}" VerticalAlignment="Center" Margin="4,0,10,0" />
                 <ProgressBar Grid.Column="2" Width="160" Value="{Binding IndexerProgress}" IsVisible="{Binding IndexerBusy}"
                              IsIndeterminate="{Binding !IndexerProgressKnown}"
                              VerticalAlignment="Center" />
@@ -188,7 +188,7 @@
             <!-- Toolbar -->
             <Border Grid.Row="0" Background="{DynamicResource ToolbarBackgroundBrush}" Padding="10,8"
                     BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
-                <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
                     <DockPanel Grid.Column="0">
                     <!-- Only while the left panel is hidden, at the edge it comes back from: it is hidden with the button on its own edge -->
                     <Button DockPanel.Dock="Left" Classes="toolbar" Command="{Binding ToggleSidebarCommand}" Margin="-4,0,8,0" VerticalAlignment="Center"
@@ -307,8 +307,16 @@
                             </ComboBox.ItemTemplate>
                         </ComboBox>
                     </StackPanel>
+                    <!-- Getting started step by step while steps are left, then the everyday tasks: Show me goes to the place -->
+                    <Button Grid.Column="6" Classes="toolbar" Classes.accent="{Binding GuideStepsLeft}" Click="OnOpenGuide" Margin="8,0,0,0"
+                            VerticalAlignment="Center" ToolTip.Tip="What to do first, and how to do the rest: Show me goes to the place">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <mi:MaterialIcon Kind="SignDirection" />
+                            <TextBlock Text="{Binding GuideButtonText}" />
+                        </StackPanel>
+                    </Button>
                     <!-- The last one: everything that is set once -->
-                    <Button Grid.Column="6" Classes="toolbar" Click="OnOpenSettings" Margin="8,0,0,0" VerticalAlignment="Center"
+                    <Button Grid.Column="7" Classes="toolbar" Click="OnOpenSettings" Margin="8,0,0,0" VerticalAlignment="Center"
                             ToolTip.Tip="Settings: playing, the library in a cloud, the recovery string">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <mi:MaterialIcon Kind="CogOutline" />
@@ -319,6 +327,17 @@
             </Border>
 
             <StackPanel Grid.Row="1">
+            <!-- What to do at the place the guide's Show me went to: until it is closed -->
+            <Border Classes="card" Margin="12,10,12,0" Padding="14,10" IsVisible="{Binding HasGuideText}">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <mi:MaterialIcon Kind="SignDirection" Width="22" Height="22" Margin="0,0,10,0" Foreground="{DynamicResource SelectionBrush}" />
+                    <TextBlock Grid.Column="1" Text="{Binding GuideText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <Button Grid.Column="2" Classes="icon" Command="{Binding CloseGuideTextCommand}" Margin="12,0,0,0" VerticalAlignment="Top"
+                            ToolTip.Tip="Got it">
+                        <mi:MaterialIcon Kind="Close" />
+                    </Button>
+                </Grid>
+            </Border>
             <!-- Until the AI models are installed: what they bring and the download -->
             <Border Classes="card" Margin="12,10,12,0" Padding="14,12" IsVisible="{Binding CanDownloadModel}">
                 <Grid ColumnDefinitions="Auto,*,Auto">
@@ -330,7 +349,7 @@
                         <ProgressBar Value="{Binding DownloadProgress}" IsVisible="{Binding IsDownloadingModel}" Margin="0,6,0,0" />
                         <TextBlock Classes="muted small" Text="{Binding DownloadText}" IsVisible="{Binding DownloadText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
-                    <Button Grid.Column="2" Command="{Binding DownloadModelCommand}" VerticalAlignment="Top" Margin="16,10,0,0"
+                    <Button x:Name="DownloadButton" Grid.Column="2" Command="{Binding DownloadModelCommand}" VerticalAlignment="Top" Margin="16,10,0,0"
                             Classes.accent="{Binding !IsDownloadingModel}" MinWidth="170" HorizontalContentAlignment="Center">
                         <Panel>
                             <TextBlock Text="Download AI models" IsVisible="{Binding !IsDownloadingModel}" />
@@ -386,7 +405,7 @@
                     </StackPanel>
                 </StackPanel>
                 <!-- A folder that lives in the cloud: what can be done in it -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" IsVisible="{Binding IsCloudScope}">
+                <StackPanel x:Name="CloudActions" Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" IsVisible="{Binding IsCloudScope}">
                     <Button Classes="toolbar" Classes.active="{Binding UploadPanel}" Command="{Binding ToggleUploadCommand}"
                             ToolTip.Tip="Put photos and videos into this folder in the cloud: its folders show as a tree on the left, this computer's files (or another storage's) on the right, and you drag them where they should be">
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -551,7 +570,7 @@
             </Panel>
             </Grid>
             <!-- The upload view: this computer's files (or another storage's), dragged onto a folder on the left -->
-            <Border Grid.Column="3" Width="430" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1,0,0,0"
+            <Border x:Name="UploadPane" Grid.Column="3" Width="430" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1,0,0,0"
                     IsVisible="{Binding ShowUploadPanel}">
                 <DockPanel>
                     <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="10,2,6,6">

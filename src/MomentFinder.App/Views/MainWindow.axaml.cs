@@ -335,6 +335,132 @@ public partial class MainWindow : Window
         if (_vm != null) ShowOverlay(new SettingsPanel(_vm));
     }
 
+    // ---- the guide: getting started, and Show me ----
+
+    private void OnOpenGuide(object? sender, RoutedEventArgs e)
+    {
+        if (_vm == null) return;
+        var panel = new GuidePanel(_vm);
+        panel.ShowMe += place => Dispatcher.UIThread.Post(() => ShowMe(place), DispatcherPriority.Background);
+        ShowOverlay(panel);
+    }
+
+    /// <summary>Goes to the place of a step or a task, says there what to do, and makes what to click blink.</summary>
+    private void ShowMe(GuidePlace place)
+    {
+        if (_vm == null) return;
+        var cloudFolder = _vm.FirstCloudFolder;
+        _vm.GuideText = MainViewModel.GuideHint(place, _vm.AiInstalled, cloudFolder != null);
+        // What is pointed at may be in the left panel, or appear only once the place is shown: looked for after the layout.
+        if (place is GuidePlace.AddFolder or GuidePlace.People or GuidePlace.FolderBackup or GuidePlace.Bucket ||
+            place is GuidePlace.Upload or GuidePlace.MoveDelete && cloudFolder == null)
+            _vm.SidebarVisible = true;
+        Control? target = null;
+        switch (place)
+        {
+            case GuidePlace.AddFolder:
+                Later(() =>
+                {
+                    if (HeaderButton(SidebarKind.Source) is not { } add) return;
+                    Point(add);
+                    OpenAddMenu(add);
+                });
+                return;
+            case GuidePlace.Reading:
+                target = _vm.CanDownloadModel ? DownloadButton : IndexerLine;
+                break;
+            case GuidePlace.People when _vm.PeopleEntry is { } people:
+                _vm.SelectedSidebarItem = people;
+                Later(() => Point(Sidebar.ContainerFromItem(people)));
+                return;
+            case GuidePlace.People:
+                // No people yet without the AI: the download first.
+                _vm.GuideText = MainViewModel.GuideHint(GuidePlace.Reading, _vm.AiInstalled, false);
+                target = _vm.CanDownloadModel ? DownloadButton : IndexerLine;
+                break;
+            case GuidePlace.FolderBackup:
+                Later(() =>
+                {
+                    var folder = _vm.FolderWithoutCloud;
+                    Point(folder == null ? HeaderButton(SidebarKind.Source)
+                        : Sidebar.ContainerFromItem(folder)?.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains("sourcecloud")));
+                });
+                return;
+            case GuidePlace.LibraryCloud:
+                OnOpenSettings(null, new RoutedEventArgs());
+                _vm.GuideText = "";
+                return;
+            case GuidePlace.OtherComputer:
+                OnCopyLibraryHere(null, new RoutedEventArgs());
+                _vm.GuideText = "";
+                return;
+            case GuidePlace.CloudJobs:
+                OnShowCloudJobs(null, new RoutedEventArgs());
+                _vm.GuideText = "";
+                return;
+            case GuidePlace.Search:
+                SearchBox.Focus();
+                target = SearchBox;
+                break;
+            case GuidePlace.Bucket:
+                Later(() => Point(HeaderButton(SidebarKind.Bucket)));
+                return;
+            case GuidePlace.Upload or GuidePlace.MoveDelete when cloudFolder == null:
+                Later(() => Point(HeaderButton(SidebarKind.Source)));
+                return;
+            case GuidePlace.Upload:
+                // The folder in the cloud shown now, or the first one.
+                var folder = _vm.CurrentScope is { Kind: SidebarKind.Source, CanUpload: true } here ? here : cloudFolder!;
+                if (!_vm.ShowUploadPanel) _vm.OpenUpload((folder.Id, ""));
+                Later(() => Point(UploadPane));
+                return;
+            case GuidePlace.MoveDelete:
+                if (_vm.CurrentScope is not { CanUpload: true }) _vm.SelectedSidebarItem = cloudFolder;
+                Later(() => Point(CloudActions));
+                return;
+        }
+        Point(target);
+    }
+
+    /// <summary>After the place is laid out: what is pointed at exists only then.</summary>
+    private static void Later(Action action) => Dispatcher.UIThread.Post(action, DispatcherPriority.Loaded);
+
+    /// <summary>The + of a part of the left panel (SOURCES, BUCKETS).</summary>
+    private Button? HeaderButton(SidebarKind section) =>
+        _vm?.SidebarItems.OfType<SidebarHeader>().FirstOrDefault(h => h.Section == section) is { } header
+            ? Sidebar.ContainerFromItem(header)?.GetVisualDescendants().OfType<Button>().FirstOrDefault()
+            : null;
+
+    private Control? _pointed;
+    private DispatcherTimer? _blink;
+
+    /// <summary>A frame around what to click, blinking for a few seconds.</summary>
+    private void Point(Control? target)
+    {
+        _blink?.Stop();
+        if (_pointed != null) AdornerLayer.SetAdorner(_pointed, null);
+        _pointed = target;
+        if (target == null) return;
+        target.BringIntoView();
+        var frame = new Border
+        {
+            BorderBrush = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#F59E0B")),
+            BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(6), Margin = new Thickness(-4), IsHitTestVisible = false,
+        };
+        AdornerLayer.SetIsClipEnabled(frame, false);
+        AdornerLayer.SetAdorner(target, frame);
+        var ticks = 0;
+        _blink = new DispatcherTimer(TimeSpan.FromMilliseconds(400), DispatcherPriority.Normal, (_, _) =>
+        {
+            frame.Opacity = ++ticks % 2 == 0 ? 1 : 0.2;
+            if (ticks < 14) return;
+            _blink!.Stop();
+            AdornerLayer.SetAdorner(target, null);
+            if (_pointed == target) _pointed = null;
+        });
+        _blink.Start();
+    }
+
     private void OnCopyLibraryHere(object? sender, RoutedEventArgs e)
     {
         if (_vm == null) return;
@@ -566,32 +692,36 @@ public partial class MainWindow : Window
     private async void OnHeaderAdd(object? sender, RoutedEventArgs e)
     {
         if (_vm == null || (sender as Control)?.DataContext is not SidebarHeader header) return;
-        if (header.Section == SidebarKind.Source)
-        {
-            var menu = new ContextMenu();
-            var folder = new MenuItem { Header = "Folder..." };
-            folder.Click += async (_, _) => await AddSourceAsync();
-            menu.Items.Add(folder);
-            var inCloud = new MenuItem { Header = "Folder in the cloud..." };
-            inCloud.Click += (_, _) =>
-            {
-                var vm = _vm.CreateAddCloudFolderViewModel();
-                ShowOverlay(new AddCloudFolderPanel(vm));
-            };
-            menu.Items.Add(inCloud);
-            if (MainViewModel.ApplePhotosOriginals() != null)
-            {
-                var photos = new MenuItem { Header = "Apple Photos library" };
-                photos.Click += (_, _) => _vm.AddApplePhotos();
-                menu.Items.Add(photos);
-            }
-            menu.Open(sender as Control);
-        }
+        if (header.Section == SidebarKind.Source) OpenAddMenu((Control)sender!);
         else
         {
             var name = await Dialogs.PromptAsync(this, "New bucket", "Name (e.g. Photo book 2025)", "Photo book");
             if (!string.IsNullOrWhiteSpace(name)) _vm.CreateBucket(name);
         }
+    }
+
+    /// <summary>What can be added as a source: a folder here, one in the cloud, the Apple Photos library.</summary>
+    private void OpenAddMenu(Control at)
+    {
+        if (_vm == null) return;
+        var menu = new ContextMenu();
+        var folder = new MenuItem { Header = "Folder..." };
+        folder.Click += async (_, _) => await AddSourceAsync();
+        menu.Items.Add(folder);
+        var inCloud = new MenuItem { Header = "Folder in the cloud..." };
+        inCloud.Click += (_, _) =>
+        {
+            var vm = _vm.CreateAddCloudFolderViewModel();
+            ShowOverlay(new AddCloudFolderPanel(vm));
+        };
+        menu.Items.Add(inCloud);
+        if (MainViewModel.ApplePhotosOriginals() != null)
+        {
+            var photos = new MenuItem { Header = "Apple Photos library" };
+            photos.Click += (_, _) => _vm.AddApplePhotos();
+            menu.Items.Add(photos);
+        }
+        menu.Open(at);
     }
 
     private async void OnAddSource(object? sender, RoutedEventArgs e) => await AddSourceAsync();

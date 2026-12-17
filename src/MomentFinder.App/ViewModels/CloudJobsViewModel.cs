@@ -216,6 +216,8 @@ public sealed partial class CloudJobsViewModel : ObservableObject
         (_runningTitle, _runningText) = (running?.Title, running?.Progress);
         // Files that did not go and are tried again by themselves: said, but nothing to do for the user yet.
         var again = jobs.FirstOrDefault(j => j.State == JobStates.Waiting && j.Message == null && j.Failed > 0);
+        // Stopped by the user: the card above the photos is gone, so the line says where it goes on.
+        var stopped = jobs.Where(j => j.State == JobStates.Stopped).ToList();
         Attention = broken.Count > 0;
         AttentionText = broken.Count == 0 ? ""
             : broken.Count == 1 ? $"{broken[0].Title}: " + (broken[0].Failed > 0
@@ -225,6 +227,8 @@ public sealed partial class CloudJobsViewModel : ObservableObject
         StatusText = running != null ? $"{running.Title}: {running.StateText}"
             : Attention ? AttentionText + " Click to see why."
             : again != null ? $"{again.Title}: {Format.Count(again.Failed, "file", "files")} did not go, tried again in a moment. Click to see why."
+            : stopped.Count == 1 ? $"{stopped[0].Title}: stopped at {stopped[0].Done:N0} of {Format.Count(stopped[0].Total, "file", "files")}. Click to go on."
+            : stopped.Count > 1 ? $"{stopped.Count} uploads or changes in the cloud are stopped. Click to go on."
             : waiting > 0 ? $"{Format.Count(waiting, "upload or change in the cloud waits", "uploads or changes in the cloud wait")} to go on."
             : "Uploads and changes in the cloud: all done.";
     }

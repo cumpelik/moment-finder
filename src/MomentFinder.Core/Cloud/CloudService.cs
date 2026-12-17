@@ -212,14 +212,24 @@ public sealed class CloudService
         return await FinishAsync(name, "s3", remote, $"{bucket}/{HomeFolder}", password, encrypt, ct);
     }
 
+    /// <summary>
+    /// MomentFinder's own registration at Microsoft (Entra, Letsnet; a public client, so no secret). The sign-in
+    /// shows MomentFinder, and the limits Microsoft sets per application are ours, not shared with every user of
+    /// rclone: a copy from OneDrive under rclone's id went at 0.4 to 2 MB/s over a 170 Mbit/s line.
+    /// </summary>
+    public const string MicrosoftClientId = "64dd5530-44ef-4961-b418-92d181da4554";
+
     /// <summary>Opens the browser for the Microsoft sign-in, then finds the user's drive.</summary>
     public async Task<CloudInfo> AddOneDriveAsync(string name, string? password, CancellationToken ct, bool encrypt = true)
     {
-        var token = await Rclone.AuthorizeAsync("onedrive", ct);
-        var (driveId, driveType) = await OneDriveOfAsync(token, ct);
+        var token = await Rclone.AuthorizeAsync("onedrive", ct, MicrosoftClientId);
+        var (driveId, driveType, who) = await OneDriveOfAsync(token, ct);
+        // Which account it is, where the storage is chosen: with several Microsoft accounts the wrong one shows at once.
+        if (who != null) name = $"{name} of {who}";
         var remote = NewRemoteName();
         await Rclone.CreateRemoteAsync(remote, "onedrive", new Dictionary<string, string>
         {
+            ["client_id"] = MicrosoftClientId,
             ["token"] = token,
             ["drive_id"] = driveId,
             ["drive_type"] = driveType,
@@ -227,14 +237,20 @@ public sealed class CloudService
         return await FinishAsync(name, "onedrive", remote, $"{remote}:{HomeFolder}", password, encrypt, ct);
     }
 
-    private static async Task<(string Id, string Type)> OneDriveOfAsync(string tokenJson, CancellationToken ct)
+    /// <summary>The drive of the signed-in account, and whose it is (e-mail where Microsoft gives it, else the name).</summary>
+    private static async Task<(string Id, string Type, string? Who)> OneDriveOfAsync(string tokenJson, CancellationToken ct)
     {
         using var token = JsonDocument.Parse(tokenJson);
         var accessToken = token.RootElement.GetProperty("access_token").GetString();
         using var http = new HttpClient();
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         using var doc = JsonDocument.Parse(await http.GetStringAsync("https://graph.microsoft.com/v1.0/me/drive", ct));
-        return (doc.RootElement.GetProperty("id").GetString()!, doc.RootElement.GetProperty("driveType").GetString()!);
+        var root = doc.RootElement;
+        string? who = null;
+        if (root.TryGetProperty("owner", out var owner) && owner.TryGetProperty("user", out var user))
+            who = new[] { "email", "displayName" }.Select(p => user.TryGetProperty(p, out var v) ? v.GetString() : null)
+                .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+        return (root.GetProperty("id").GetString()!, root.GetProperty("driveType").GetString()!, who);
     }
 
     /// <summary>Opens the browser for the Google sign-in.</summary>

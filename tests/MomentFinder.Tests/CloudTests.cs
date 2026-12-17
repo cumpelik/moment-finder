@@ -10,6 +10,76 @@ namespace MomentFinder.Tests;
 public class CloudTests
 {
     [Theory]
+    [InlineData("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=x&state=s",
+        "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=x&state=s&prompt=select_account")]
+    [InlineData("https://accounts.google.com/o/oauth2/auth?access_type=offline&prompt=consent&state=s",
+        "https://accounts.google.com/o/oauth2/auth?access_type=offline&prompt=consent%20select_account&state=s")]
+    [InlineData("https://a.example/auth?prompt=select_account", "https://a.example/auth?prompt=select_account")]
+    public void SignInAsksForTheAccount(string url, string expected) => Assert.Equal(expected, Rclone.WithAccountChoice(url));
+
+    [Fact]
+    public async Task SignInPageIsThereAfterRcloneEnded()
+    {
+        // rclone: takes the code and ends without an answer, as it does.
+        var rclone = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        rclone.Start();
+        var port = ((System.Net.IPEndPoint)rclone.LocalEndpoint).Port;
+        var asked = new List<string>();
+        var serving = Task.Run(async () =>
+        {
+            using var client = await rclone.AcceptTcpClientAsync();
+            var buffer = new byte[4096];
+            var read = await client.GetStream().ReadAsync(buffer);
+            asked.Add(System.Text.Encoding.ASCII.GetString(buffer, 0, read).Split(' ')[1]);
+            rclone.Stop();
+        });
+        using var relay = SignInRelay.Start(port, "OneDrive");
+        if (relay == null) return; // No IPv6 here.
+        using var http = new HttpClient();
+        var page = await http.GetStringAsync($"http://[::1]:{port}/?code=abc&state=s");
+        Assert.Contains("Signed in to OneDrive", page);
+        await serving;
+        Assert.Equal(["/?code=abc&state=s"], asked);
+        // The tab asks again: the page again, and rclone is not asked twice.
+        Assert.Contains("Signed in", await http.GetStringAsync($"http://[::1]:{port}/?code=abc&state=s"));
+        Assert.Single(asked);
+    }
+
+    [Fact]
+    public void CacheKeepsTheLatelyUsedAndDropsLeftParts()
+    {
+        using var lib = new TestLibrary();
+        _ = new CloudService(lib.Paths, lib.Db, lib.Repo);
+        var cache = Path.Combine(lib.Paths.CacheDir, "cloud", "5");
+        Directory.CreateDirectory(cache);
+        string Put(string name, int kb, int minutesAgo)
+        {
+            var path = Path.Combine(cache, name);
+            File.WriteAllBytes(path, new byte[kb * 1024]);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-minutesAgo));
+            return path;
+        }
+        var oldest = Put("a.mts", 600, 30);
+        var older = Put("b.mts", 600, 20);
+        var latest = Put("c.mts", 600, 10);
+        var left = Put("d.mts.1a2b3c4d.partial", 10, 1);
+        var limit = MediaFiles.CacheLimitGb;
+        MediaFiles.CacheLimitGb = 1300.0 / 1024 / 1024;
+        try
+        {
+            MediaFiles.TrimCache();
+        }
+        finally
+        {
+            MediaFiles.CacheLimitGb = limit;
+        }
+        Assert.False(File.Exists(oldest));
+        Assert.True(File.Exists(older));
+        Assert.True(File.Exists(latest));
+        Assert.False(File.Exists(left));
+    }
+
+    [Theory]
     [InlineData("12.5 MiB", 13107200)]
     [InlineData("0 B", 0)]
     [InlineData("1.000 GiB", 1073741824)]

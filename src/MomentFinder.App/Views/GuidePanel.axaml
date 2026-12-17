@@ -1,0 +1,50 @@
+<!-- Shown over the main window (see IOverlayPanel) -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mi="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             xmlns:vm="clr-namespace:MomentFinder.App.ViewModels"
+             x:Class="MomentFinder.App.Views.GuidePanel"
+             MaxWidth="760" VerticalAlignment="Center">
+    <UserControl.Resources>
+        <!-- A step or a task: done (ticked) or its number, what it is, and Show me -->
+        <DataTemplate x:Key="ItemTemplate" DataType="vm:GuideItem">
+            <Border Classes="card" Padding="14,10" Margin="0,0,0,8">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Panel Width="26" Margin="0,1,12,0" VerticalAlignment="Top">
+                        <mi:MaterialIcon Kind="CheckCircle" Width="22" Height="22" Foreground="#10B981" IsVisible="{Binding Done}" />
+                        <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource SelectionBrush}" IsVisible="{Binding HasNumber}">
+                            <TextBlock Text="{Binding Number}" Foreground="White" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Panel>
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding Text}" Classes="muted" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button Grid.Column="2" Click="OnShowMe" VerticalAlignment="Center" Margin="12,0,0,0" MinWidth="90"
+                            HorizontalContentAlignment="Center" Classes.accent="{Binding NotDone}">Show me</Button>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Border Background="{DynamicResource AppBackgroundBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"
+            CornerRadius="8" BoxShadow="0 8 32 0 #80000000" ClipToBounds="True">
+    <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="Getting started" FontSize="20" FontWeight="SemiBold" Margin="24,20,24,0" />
+        <Border DockPanel.Dock="Bottom" Padding="24,12" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AppBorderBrush}">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center"
+                           Text="A step ticks by itself when it is done. Show me goes to the place and says what to do there." />
+                <Button Grid.Column="1" Click="OnClose" Padding="20,6" Margin="12,0,0,0">Close</Button>
+            </Grid>
+        </Border>
+        <ScrollViewer>
+            <StackPanel Margin="24,16,24,16">
+                <ItemsControl x:Name="Steps" ItemTemplate="{StaticResource ItemTemplate}" />
+                <TextBlock Classes="heading" Text="LATER, WHEN YOU NEED IT" Margin="0,14,0,8" />
+                <ItemsControl x:Name="Tasks" ItemTemplate="{StaticResource ItemTemplate}" />
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+    </Border>
+</UserControl>

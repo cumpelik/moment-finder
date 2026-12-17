@@ -609,7 +609,7 @@ public sealed class CloudJobs : IDisposable
         };
 
         /// <summary>How far the job is; bytes: with what rclone is in the middle of.</summary>
-        private void Report(long bytes = 0, double speed = 0, bool always = false)
+        private void Report(long bytes = 0, bool always = false)
         {
             if (!always && DateTime.UtcNow - _said < TimeSpan.FromMilliseconds(700)) return;
             _said = DateTime.UtcNow;
@@ -619,9 +619,47 @@ public sealed class CloudJobs : IDisposable
             var percent = bySize ? (int)(done * 100 / job.Bytes) : job.Total == 0 ? 0 : Math.Min(100, _doneFiles * 100 / job.Total);
             var parts = new List<string>();
             if (bySize) parts.Add($"{Rclone.SizeText(done)} of {Rclone.SizeText(job.Bytes)}");
-            if (speed > 0) parts.Add($"{Rclone.SizeText((long)speed)}/s");
+            // What is done first, then how fast and when it ends.
             parts.Add($"{_doneFiles.ToString("N0", CultureInfo.InvariantCulture)} of {job.Total.ToString("N0", CultureInfo.InvariantCulture)} files");
+            if (Speed(done) is var speed and > 0)
+            {
+                parts.Add($"{Rclone.SizeText((long)speed)}/s");
+                // A slow storage: how long it takes, so nobody waits in front of it.
+                if (bySize && job.Bytes > done) parts.Add(Left((job.Bytes - done) / speed));
+            }
             jobs.Progress?.Invoke(job.Id, new JobProgress(percent, $"{Verb} {string.Join(", ", parts)}"));
+        }
+
+        private static string Left(double seconds) => seconds switch
+        {
+            < 90 => "about a minute left",
+            < 3600 => $"about {Math.Round(seconds / 60)} minutes left",
+            < 36 * 3600 => $"about {Math.Round(seconds / 3600, seconds < 5 * 3600 ? 1 : 0).ToString(CultureInfo.InvariantCulture)} hours left",
+            _ => $"about {Math.Round(seconds / 86400, 1).ToString(CultureInfo.InvariantCulture)} days left",
+        };
+
+        private readonly Queue<(DateTime At, long Bytes)> _seen = new();
+        private long _most;
+        private long _thereBytes;
+
+        /// <summary>
+        /// Bytes a second over the last half minute. rclone's own figure is not used: it is an average since its start,
+        /// 1 MB/s for minutes after a restart. Files found there already moved nothing (they made it 1.8 GB/s).
+        /// </summary>
+        private double Speed(long done)
+        {
+            done -= Interlocked.Read(ref _thereBytes);
+            lock (_seen)
+            {
+                // A file that failed takes its bytes back: the speed counts only what went further.
+                _most = Math.Max(_most, done);
+                var now = DateTime.UtcNow;
+                _seen.Enqueue((now, _most));
+                while (now - _seen.Peek().At > TimeSpan.FromSeconds(30)) _seen.Dequeue();
+                var (at, bytes) = _seen.Peek();
+                var seconds = (now - at).TotalSeconds;
+                return seconds < 5 ? 0 : (_most - bytes) / seconds;
+            }
         }
 
         private void SetFiles(IEnumerable<CloudJobFile> files, int state, Func<CloudJobFile, string?>? error = null)
@@ -789,6 +827,14 @@ public sealed class CloudJobs : IDisposable
         /// One run of rclone over files that keep their names. What it says is done is written down while it runs
         /// (the library shows the photos as they arrive); what failed is kept with its reason.
         /// </summary>
+        /// <summary>
+        /// Copying from another storage (OneDrive, Google Drive): each file is read in one piece, four at once. Into S3
+        /// rclone otherwise reads a big file in 5 MB parts, a new request each: an Insta360 folder from OneDrive went at
+        /// 280 KB/s over a 170 Mbit/s line. More files at once did not help: OneDrive gave one account 2 MB/s in the
+        /// afternoon and 0.3 to 0.5 MB/s in the evening, over 4 connections as over 16, without "too many requests".
+        /// </summary>
+        private static readonly string[] FromOtherStorage = ["--transfers", "4", "--multi-thread-streams", "0"];
+
         private async Task<Rclone.BatchResult> BatchAsync(string verb, string fromPath, string? toPath, Dictionary<string, CloudJobFile> byRel)
         {
             var arrived = new ConcurrentQueue<CloudJobFile>();
@@ -818,7 +864,7 @@ public sealed class CloudJobs : IDisposable
                 result = await _rclone.BatchAsync(verb, fromPath, toPath, byRel.Keys, rel =>
                 {
                     if (byRel.TryGetValue(rel, out var f)) arrived.Enqueue(f);
-                }, stats => Report(before + stats.Bytes, stats.Speed), ct);
+                }, stats => Report(before + stats.Bytes), ct, job.Kind == JobKinds.Import ? FromOtherStorage : null);
             }
             finally
             {
@@ -856,6 +902,7 @@ public sealed class CloudJobs : IDisposable
             SetFiles(files, state);
             Interlocked.Add(ref _doneFiles, files.Count);
             Interlocked.Add(ref _doneBytes, files.Sum(f => f.Size));
+            if (state == JobFileStates.Same) Interlocked.Add(ref _thereBytes, files.Sum(f => f.Size));
             Report();
             jobs.Changed?.Invoke();
             if (job.Kind != JobKinds.Import) jobs.LibraryChanged?.Invoke();

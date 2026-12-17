@@ -177,6 +177,9 @@ public sealed class Indexer : IDisposable
 
     private async Task LoopAsync(CancellationToken ct)
     {
+        // A cache left over the limit (by a version that trimmed only when idle) is trimmed now, not at the first
+        // download: files fetched already are analyzed without one, and the disk stayed full.
+        try { Cloud.MediaFiles.TrimCache(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         if (BeforeWork != null)
         {
             Report(new IndexerStatus(IndexerPhase.Scanning, "Taking in what the other computers of the library did", 0, 0, false));
@@ -450,7 +453,7 @@ public sealed class Indexer : IDisposable
                 ok = stream != null && await ImageCodec.CreateThumbnailAsync(item, stream, path, ct) ||
                      await ImageCodec.CreateThumbnailAsync(item, await Cloud.MediaFiles.LocalPathAsync(item, ct), path, ct);
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (e is not OperationCanceledException and not Cloud.NoRoomException)
             {
                 ok = false;
             }
@@ -519,7 +522,11 @@ public sealed class Indexer : IDisposable
         // The cloud files of the batch come a few at once while the model looks at the ones before. One after another,
         // a photo took seconds over its single connection and the model waited for each.
         using var ahead = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var fetched = batch.Select(item => FetchAheadAsync(item, ahead.Token)).ToList();
+        // Not more than half the cache ahead: 24 videos of a 360 camera are 100 GB, and the cache would throw the
+        // first ones out again before they were looked at.
+        var room = (long)(Cloud.MediaFiles.CacheLimitGb * 1024 * 1024 * 1024 / 2);
+        long coming = 0;
+        var fetched = batch.Select(item => item.Remote == null || (coming += item.Size) > room ? Task.CompletedTask : FetchAheadAsync(item, ahead.Token)).ToList();
         try
         {
             for (var i = 0; i < batch.Count; i++)
@@ -531,9 +538,10 @@ public sealed class Indexer : IDisposable
                 {
                     await people.AnalyzeAsync(item, ct);
                 }
-                catch (Exception e) when (e is not OperationCanceledException)
+                catch (Exception e) when (e is not OperationCanceledException and not Cloud.NoRoomException)
                 {
-                    // Unreadable file: it stays without people, the rest goes on.
+                    // Unreadable file: it stays without people, the rest goes on. A full disk stops the batch instead:
+                    // the files are fine, they are looked at once there is room.
                 }
                 _repo.SetPeopleVersion(item.Id, PeopleVersion);
                 PeopleFound?.Invoke(item.Id);

@@ -219,7 +219,12 @@ public static class FFmpeg
             "-frames:v", maxFrames.ToString(CultureInfo.InvariantCulture), "-q:v", "3",
             Path.Combine(outDir, "%04d.jpg"),
         ], ct);
-        return Directory.GetFiles(outDir, "*.jpg").Order(StringComparer.Ordinal).ToArray();
+        var frames = Directory.GetFiles(outDir, "*.jpg").Order(StringComparer.Ordinal).ToArray();
+        // Short interlaced camcorder clips (AVCHD .MTS, a few seconds) give no frame from their keyframes alone, and
+        // the video was searched by its thumbnail only. Decoding all of a short clip is quick.
+        return frames.Length == 0 && keyframesOnly
+            ? await ExtractFramesAsync(file, intervalSeconds, maxFrames, outDir, maxSize, ct, false, rotation)
+            : frames;
     }
 
     /// <summary>A moment of a 360 video: the two lens images at that time.</summary>

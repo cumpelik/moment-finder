@@ -80,6 +80,9 @@ public sealed partial class Rclone
         psi.ArgumentList.Add(_configPath);
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi) ?? throw new RcloneException("Cannot start rclone");
+        // A copy left running after the application was ended (from the debugger, or killed) went on copying the
+        // same files beside the next one.
+        ChildProcesses.EndWithThisOne(p);
         p.StandardInput.Close();
         var stdout = p.StandardOutput.ReadToEndAsync(ct);
         var errTask = Task.Run(async () =>
@@ -238,16 +241,84 @@ public sealed partial class Rclone
     }
 
     /// <summary>
-    /// The browser sign-in of OneDrive or Google Drive (rclone's own registered app): rclone opens the
-    /// browser, waits for the login and prints the token.
+    /// The browser sign-in of OneDrive or Google Drive: rclone waits for the login and prints the token. With a client
+    /// id the sign-in is for that application, not rclone's own. The browser always asks which account: signed in
+    /// already, it would take that one without a word (a OneDrive was connected to the wrong Microsoft account so).
     /// </summary>
-    public async Task<string> AuthorizeAsync(string backend, CancellationToken ct)
+    public async Task<string> AuthorizeAsync(string backend, CancellationToken ct, string? clientId = null)
     {
-        var output = await RunAsync(["authorize", backend], ct);
-        var m = TokenBlock().Match(output);
-        if (!m.Success) throw new RcloneException("The sign-in did not return a token");
-        return m.Groups[1].Value.Trim();
+        List<string> args = ["authorize", backend, "--auth-no-open-browser"];
+        // A public application has no secret: an empty one makes rclone send none.
+        if (clientId != null) args.InsertRange(2, [clientId, ""]);
+        Task? opened = null;
+        SignInRelay? relay = null;
+        var provider = backend == "onedrive" ? "OneDrive" : backend == "drive" ? "Google Drive" : backend;
+        string output;
+        try
+        {
+            output = await RunAsync(args, ct, line =>
+            {
+                if (opened != null || LocalSignIn().Match(line) is not { Success: true } m) return;
+                relay = SignInRelay.Start(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), provider);
+                opened = OpenSignInAsync(m.Value, ct);
+            });
+            if (opened != null) await opened;
+        }
+        finally
+        {
+            relay?.StopLater(TimeSpan.FromMinutes(2));
+        }
+        var token = TokenBlock().Match(output);
+        if (!token.Success) throw new RcloneException("The sign-in did not return a token");
+        return token.Groups[1].Value.Trim();
     }
+
+    /// <summary>rclone's page sends the browser on to the provider: that address, with the account choice, goes to the browser.</summary>
+    private static async Task OpenSignInAsync(string local, CancellationToken ct)
+    {
+        var url = local;
+        try
+        {
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(10) };
+            using var answer = await http.GetAsync(local, ct);
+            if (answer.Headers.Location is { IsAbsoluteUri: true } provider) url = WithAccountChoice(provider.AbsoluteUri);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+        {
+            // rclone's own page then: it signs in all the same.
+        }
+        OpenBrowser(url);
+    }
+
+    /// <summary>The provider's sign-in address asking which account (prompt=select_account, beside any prompt there).</summary>
+    public static string WithAccountChoice(string url)
+    {
+        var m = PromptParameter().Match(url);
+        if (!m.Success) return url + (url.Contains('?') ? "&" : "?") + "prompt=select_account";
+        var value = Uri.UnescapeDataString(m.Groups[2].Value.Replace('+', ' '));
+        if (value.Split(' ').Contains("select_account")) return url;
+        return url[..m.Groups[2].Index] + Uri.EscapeDataString(value + " select_account") + url[(m.Groups[2].Index + m.Groups[2].Length)..];
+    }
+
+    private static void OpenBrowser(string url)
+    {
+        try
+        {
+            using var _ = OperatingSystem.IsWindows()
+                ? Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })
+                : Process.Start(OperatingSystem.IsMacOS() ? "open" : "xdg-open", [url]);
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // No browser to open: the sign-in waits until it is stopped.
+        }
+    }
+
+    [GeneratedRegex(@"http://127\.0\.0\.1:(\d+)/auth\?state=[^\s""]+")]
+    private static partial Regex LocalSignIn();
+
+    [GeneratedRegex(@"([?&]prompt=)([^&]*)")]
+    private static partial Regex PromptParameter();
 
     [GeneratedRegex(@"--->\s*(\{.*?\})\s*<---", RegexOptions.Singleline)]
     private static partial Regex TokenBlock();
@@ -360,7 +431,7 @@ public sealed partial class Rclone
     /// fails does not stop the others.
     /// </summary>
     public async Task<BatchResult> BatchAsync(string verb, string from, string? to, IReadOnlyCollection<string> files,
-        Action<string>? onDone, Action<BatchStats>? onStats, CancellationToken ct)
+        Action<string>? onDone, Action<BatchStats>? onStats, CancellationToken ct, IEnumerable<string>? extraArgs = null)
     {
         var done = new HashSet<string>(StringComparer.Ordinal);
         var failed = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -374,6 +445,8 @@ public sealed partial class Rclone
             args.AddRange(["--files-from-raw", list, "--use-json-log", "--log-level", "INFO", "--stats", "1s", "--stats-log-level", "NOTICE",
                 "--transfers", "8", "--checkers", "16"]);
             if (verb != "delete") args.Add("--no-traverse");
+            // The later number is the one that counts.
+            if (extraArgs != null) args.AddRange(extraArgs);
             var (exit, _) = await ExecAsync(args, ct, line =>
             {
                 if (line.Length == 0 || line[0] != '{') return;

@@ -80,9 +80,21 @@ public static class MediaFiles
             {
                 if (!IsCached(item))
                 {
+                    MakeRoom(item, waited);
                     // Somebody waits: several connections at once. The background keeps to one each, so it does
                     // not take the line from the viewer.
-                    await _rclone.DownloadAsync(item.Remote!, item.FullPath, progress, ct, waited ? 8 : 1);
+                    try
+                    {
+                        await _rclone.DownloadAsync(item.Remote!, item.FullPath, progress, ct, waited ? 8 : 1);
+                    }
+                    catch (RcloneException e) when (e.Message.Contains("not enough space on the disk", StringComparison.OrdinalIgnoreCase) ||
+                                                    e.Message.Contains("no space left on device", StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw NoRoom(item, FreeSpace());
+                    }
+                    // rclone gives the file its time in the cloud (2017 for a video of 2017): the cache trims by
+                    // last use, and would take the file just fetched first, before it was looked at.
+                    try { File.SetLastWriteTimeUtc(item.FullPath, DateTime.UtcNow); } catch (IOException) { }
                     Fetched?.Invoke(item.Id);
                 }
             }
@@ -102,19 +114,73 @@ public static class MediaFiles
     /// <summary>An item of a cloud source is on this computer now (its thumbnail says so); raised on a background thread.</summary>
     public static event Action<long>? Fetched;
 
+    /// <summary>Space left free on the disk of the cache, so the computer and its other programs go on working.</summary>
+    private const long KeepFree = 5L << 30;
+
+    private static readonly Lock Trimming = new();
+
     /// <summary>Deletes the least recently used cached cloud files above the limit.</summary>
-    public static void TrimCache()
+    public static void TrimCache() => Trim(0);
+
+    /// <summary>
+    /// Room for an item about to be fetched. Trimming only when the analysis had nothing left to do was not enough:
+    /// a night of reading a cloud folder of videos filled the disk, and every next download failed half written.
+    /// </summary>
+    private static void MakeRoom(MediaItem item, bool waited)
     {
-        if (_cacheDir == null || !Directory.Exists(_cacheDir)) return;
-        var limit = (long)(CacheLimitGb * 1024 * 1024 * 1024);
-        var files = new DirectoryInfo(_cacheDir).EnumerateFiles("*", SearchOption.AllDirectories)
-            .OrderByDescending(f => f.LastWriteTimeUtc).ToList();
-        long total = 0;
-        foreach (var f in files)
+        var free = Trim(Math.Max(0, item.Size));
+        // The viewer still gets its one file; the background stops with a clear reason instead of a full disk.
+        if (!waited && free < Math.Max(0, item.Size) + KeepFree)
+            throw NoRoom(item, free);
+    }
+
+    private static NoRoomException NoRoom(MediaItem item, long free) =>
+        new($"Not enough free disk space to fetch {item.RelPath} from the cloud ({Rclone.SizeText(Math.Max(0, free))} free). " +
+            "Free some space on the disk; the analysis goes on then.");
+
+    /// <summary>Deletes the least recently used files until the cache and the disk have room for need bytes; the disk's free bytes then.</summary>
+    private static long Trim(long need)
+    {
+        if (_cacheDir == null || !Directory.Exists(_cacheDir)) return long.MaxValue;
+        lock (Trimming)
         {
-            total += f.Length;
-            if (total <= limit) continue;
-            try { f.Delete(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            var limit = (long)(CacheLimitGb * 1024 * 1024 * 1024);
+            string[] busy;
+            lock (Fetching) busy = [.. Fetching.Keys];
+            var files = new DirectoryInfo(_cacheDir).EnumerateFiles("*", SearchOption.AllDirectories)
+                .OrderBy(f => f.LastWriteTimeUtc).ToList();
+            var total = files.Sum(f => f.Length);
+            var free = FreeSpace();
+            foreach (var f in files)
+            {
+                // A part file (rclone's, or the download's before it gets its name): being written for a download
+                // now, or left by one that failed (the disk was full).
+                var partial = f.Name.EndsWith(".partial", StringComparison.Ordinal) || f.Name.EndsWith(".part", StringComparison.Ordinal);
+                if (partial && busy.Any(b => f.FullName.StartsWith(b + ".", StringComparison.OrdinalIgnoreCase))) continue;
+                if (!partial && total + need <= limit && free - need >= KeepFree) continue;
+                if (!partial && busy.Contains(f.FullName, StringComparer.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    var length = f.Length;
+                    f.Delete();
+                    total -= length;
+                    if (free != long.MaxValue) free += length;
+                }
+                catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            return free;
         }
     }
+
+    private static long FreeSpace()
+    {
+        try { return new DriveInfo(_cacheDir!).AvailableFreeSpace; }
+        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return long.MaxValue; }
+    }
 }
+
+/// <summary>
+/// A cloud file could not be fetched because the disk is full. Not the file's fault: whoever wanted it stops and tries
+/// later, instead of putting the item down as unreadable.
+/// </summary>
+public sealed class NoRoomException(string message) : IOException(message);
