@@ -51,8 +51,8 @@ public sealed partial class MemoriesViewModel : ObservableObject
 
     public ThumbnailLoader Thumbnails { get; }
 
-    /// <summary>The shots to play, as shown, with the photo seconds chosen.</summary>
-    public event Action<IReadOnlyList<Shot>, int>? PlayRequested;
+    /// <summary>The shots to play, as shown.</summary>
+    public event Action<IReadOnlyList<Shot>>? PlayRequested;
 
     public MemoriesViewModel(LibraryHost host, ThumbnailLoader thumbnails)
     {
@@ -331,10 +331,23 @@ public sealed partial class MemoriesViewModel : ObservableObject
         _ = BuildAsync();
     }
 
+    /// <summary>What the show could not play (it did not come from the cloud in time, or does not open): said, not hidden.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasLeftOut))] private string _leftOutText = "";
+    public bool HasLeftOut => LeftOutText.Length > 0;
+
+    /// <summary>The show ended: what it left out.</summary>
+    public void Played(IReadOnlyList<Shot> leftOut)
+    {
+        LeftOutText = leftOut.Count == 0 ? ""
+            : $"{Format.Count(leftOut.Count, "shot was", "shots were")} left out (not here from the cloud in time, or the file does not open): " +
+              string.Join(", ", leftOut.Select(s => s.Item.FileName).Distinct().Take(5)) + (leftOut.Select(s => s.Item.Id).Distinct().Count() > 5 ? ", ..." : "");
+    }
+
     [RelayCommand]
     private void Play()
     {
-        if (Shots.Count > 0) PlayRequested?.Invoke(Shots.Select(t => t.Shot).ToList(), Math.Max(1, PhotoSeconds));
+        LeftOutText = "";
+        if (Shots.Count > 0) PlayRequested?.Invoke(Shots.Select(t => t.Shot).ToList());
     }
 
     // ---- opening the page ----

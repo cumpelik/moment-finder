@@ -175,7 +175,39 @@ public sealed class VideoPlayer : IDisposable
     /// <summary>The video played to its end: libVLC ignores a seek then, the video has to be opened again.</summary>
     private volatile bool _ended;
 
-    public void Play(string path, long startMs)
+    public void Play(string path, long startMs) => Open(path, startMs, paused: false);
+
+    /// <summary>
+    /// Opens a video ahead of its turn: it stands on its first picture at startMs, silent, until Resume. Started
+    /// says the picture is there. For a show that goes from one video to the next without a gap.
+    /// </summary>
+    public void Prepare(string path, long startMs) => Open(path, startMs, paused: true);
+
+    /// <summary>A prepared or paused video plays on (a prepared one with its sound from now).</summary>
+    public void Resume()
+    {
+        _standOnFirst = false;
+        _standing = false;
+        Run(() =>
+        {
+            if (_silent)
+            {
+                _silent = false;
+                var sound = _player.AudioTrackDescription.FirstOrDefault(t => t.Id >= 0);
+                if (sound.Id >= 0) _player.SetAudioTrack(sound.Id);
+            }
+            _player.SetPause(false);
+        });
+    }
+
+    /// <summary>Opened by Prepare and not resumed yet: no sound is chosen.</summary>
+    private volatile bool _silent;
+    /// <summary>Opened by Prepare: paused the moment its first picture arrives.</summary>
+    private volatile bool _standOnFirst;
+    /// <summary>Paused on that first picture, until Resume.</summary>
+    private volatile bool _standing;
+
+    private void Open(string path, long startMs, bool paused)
     {
         _path = path;
         _ended = false;
@@ -189,6 +221,13 @@ public sealed class VideoPlayer : IDisposable
         var media = _media = new VlcMedia(_libVlc!, path, stream ? FromType.FromLocation : FromType.FromPath);
         if (startMs > 0)
             media.AddOption(":start-time=" + (startMs / 1000.0).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // Opened ahead: it stands on its first picture (paused from where the picture arrives, OnDisplay), and with
+        // no sound chosen until Resume, as the sound of a video starts before its first picture shows.
+        // (libVLC's own start-paused shows no picture at all through these callbacks, also not frame by frame.)
+        if (paused) media.AddOption(":audio-track=1000");
+        _silent = paused;
+        _standOnFirst = paused;
+        _standing = false;
         _starting = true;
         _pauseOnFrame = false;
         var generation = ++_requested;
@@ -324,7 +363,16 @@ public sealed class VideoPlayer : IDisposable
         lock (_frameLock)
         {
             if (_buffer == IntPtr.Zero) return;
+            // Standing on its first picture: libVLC hands the same picture again and again, nothing to copy.
+            if (_standing && _active == _requested) return;
             Marshal.Copy(_buffer, _latest, 0, _latest.Length);
+            if (_standOnFirst && _active == _requested)
+            {
+                // From here, not from the window's thread: not a frame later than it has to be.
+                _standOnFirst = false;
+                _standing = true;
+                Run(() => _player.SetPause(true));
+            }
             _frameOf = _active;
             _frameDirty = true;
             if (_uiUpdatePosted) return;

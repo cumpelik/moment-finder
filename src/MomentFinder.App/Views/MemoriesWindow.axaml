@@ -1,0 +1,124 @@
+<!-- The memories show: two pictures over each other (the one on screen and the next one getting ready), and bars
+     that come up with the mouse -->
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:mi="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+        xmlns:vm="clr-namespace:MomentFinder.App.ViewModels"
+        xmlns:views="clr-namespace:MomentFinder.App.Views"
+        x:Class="MomentFinder.App.Views.MemoriesWindow"
+        x:DataType="vm:MemoriesPlayerViewModel"
+        Title="Memories"
+        Background="Black"
+        WindowState="FullScreen"
+        Width="1280" Height="800">
+    <Window.Styles>
+        <!-- A clicked button must not keep the keyboard: Space, the arrows and Esc belong to the show -->
+        <Style Selector="Button, ToggleButton, Slider">
+            <Setter Property="Focusable" Value="False" />
+        </Style>
+        <!-- Each picture has its own black behind it, so the one coming in covers the one going out whatever their shapes -->
+        <Style Selector="Panel.stage">
+            <Setter Property="Background" Value="Black" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.45" />
+                </Transitions>
+            </Setter>
+        </Style>
+    </Window.Styles>
+
+    <Panel x:Name="Root" Background="Black" Focusable="True">
+        <Panel Classes="stage" DataContext="{Binding StageA}" x:DataType="vm:MemoriesStage" Opacity="{Binding Opacity}" ZIndex="{Binding ZIndex}">
+            <Viewbox Stretch="Uniform">
+                <LayoutTransformControl LayoutTransform="{Binding Rotation, Converter={x:Static views:Turn.ToTransform}}">
+                    <Image x:Name="ImageA" Source="{Binding Picture}" Width="{Binding PictureWidth}" Height="{Binding PictureHeight}" Stretch="Fill" />
+                </LayoutTransformControl>
+            </Viewbox>
+        </Panel>
+        <Panel Classes="stage" DataContext="{Binding StageB}" x:DataType="vm:MemoriesStage" Opacity="{Binding Opacity}" ZIndex="{Binding ZIndex}">
+            <Viewbox Stretch="Uniform">
+                <LayoutTransformControl LayoutTransform="{Binding Rotation, Converter={x:Static views:Turn.ToTransform}}">
+                    <Image x:Name="ImageB" Source="{Binding Picture}" Width="{Binding PictureWidth}" Height="{Binding PictureHeight}" Stretch="Fill" />
+                </LayoutTransformControl>
+            </Viewbox>
+        </Panel>
+
+        <!-- Nothing to go on with yet: said small, the picture stays -->
+        <Border ZIndex="2" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,60,0,0" Padding="14,6" CornerRadius="6"
+                Background="#B0000000" IsVisible="{Binding HasNotice}">
+            <TextBlock Text="{Binding Notice}" Foreground="White" />
+        </Border>
+
+        <Border x:Name="TopBar" ZIndex="3" Classes="overlay top" VerticalAlignment="Top">
+            <Border.Transitions>
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.25" />
+                </Transitions>
+            </Border.Transitions>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+                <Button Command="{Binding CloseCommand}" ToolTip.Tip="Back to Memories (Esc)">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <mi:MaterialIcon Kind="ArrowLeft" />
+                        <TextBlock Text="Back" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <Button Command="{Binding OpenInViewerCommand}"
+                            ToolTip.Tip="This photo or video in the ordinary viewer: who is who, turning it, the bucket, the whole video">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <mi:MaterialIcon Kind="OpenInNew" />
+                            <TextBlock Text="Open in the viewer" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="FullScreenButton" ToolTip.Tip="Full screen (F)">
+                        <mi:MaterialIcon Kind="Fullscreen" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Border x:Name="Overlay" ZIndex="3" Classes="overlay" VerticalAlignment="Bottom">
+            <Border.Transitions>
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.25" />
+                </Transitions>
+            </Border.Transitions>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,20,0">
+                    <Button Classes="transport" Command="{Binding PreviousCommand}" IsEnabled="{Binding CanGoBack}" ToolTip.Tip="The one before (Left)">
+                        <mi:MaterialIcon Kind="SkipPrevious" />
+                    </Button>
+                    <Button Classes="transport play" Command="{Binding TogglePauseCommand}" ToolTip.Tip="Pause / go on (Space)">
+                        <Panel>
+                            <mi:MaterialIcon Kind="Play" IsVisible="{Binding IsPaused}" />
+                            <mi:MaterialIcon Kind="Pause" IsVisible="{Binding !IsPaused}" />
+                        </Panel>
+                    </Button>
+                    <Button Classes="transport" Command="{Binding NextCommand}" ToolTip.Tip="The next one (Right)">
+                        <mi:MaterialIcon Kind="SkipNext" />
+                    </Button>
+                    <TextBlock Text="{Binding Counter}" VerticalAlignment="Center" Opacity="0.75" Margin="4,0,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
+                    <TextBlock Text="{Binding Caption}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Detail}" Opacity="0.75" FontSize="12" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <Button Command="{Binding ToggleMuteCommand}" ToolTip.Tip="Sound on / off (Up / Down: volume)">
+                        <Panel>
+                            <mi:MaterialIcon Kind="VolumeHigh" IsVisible="{Binding !IsMuted}" />
+                            <mi:MaterialIcon Kind="VolumeOff" IsVisible="{Binding IsMuted}" />
+                        </Panel>
+                    </Button>
+                    <Slider Minimum="0" Maximum="100" Value="{Binding Volume}" Width="90" VerticalAlignment="Center">
+                        <Slider.Resources>
+                            <SolidColorBrush x:Key="SliderTrackValueFill" Color="White" />
+                            <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="White" />
+                            <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="White" />
+                        </Slider.Resources>
+                    </Slider>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Panel>
+</Window>

@@ -69,6 +69,7 @@ public partial class MainWindow : Window
         if (_vm != null)
         {
             _vm.PlayerRequested -= OpenPlayer;
+            _vm.MemoriesPlayerRequested -= OpenMemoriesPlayer;
             _vm.PropertyChanged -= OnVmPropertyChanged;
             _vm.ResultsReset -= OnResultsReset;
             _vm.LibraryCopy.RestartRequested -= Restart;
@@ -76,6 +77,7 @@ public partial class MainWindow : Window
         _vm = DataContext as MainViewModel;
         if (_vm == null) return;
         _vm.PlayerRequested += OpenPlayer;
+        _vm.MemoriesPlayerRequested += OpenMemoriesPlayer;
         _vm.PropertyChanged += OnVmPropertyChanged;
         _vm.ResultsReset += OnResultsReset;
         _vm.LibraryCopy.RestartRequested += Restart;
@@ -523,6 +525,28 @@ public partial class MainWindow : Window
             }
             Activate();
             GridScroll.Focus();
+        };
+        window.Show(this);
+    }
+
+    /// <summary>The memories show, full screen over the library; what it could not play is said on the page after it.</summary>
+    private void OpenMemoriesPlayer(MemoriesPlayerViewModel player, IReadOnlyList<MomentFinder.Memories.Shot> shots)
+    {
+        _panelPlayer?.Pause();
+        var window = new MemoriesWindow { DataContext = player };
+        int? inViewer = null;
+        player.ViewerRequested += index =>
+        {
+            inViewer = index;
+            window.Close();
+        };
+        window.Closed += (_, _) =>
+        {
+            var leftOut = player.LeftOut.ToList();
+            player.Dispose();
+            _vm?.Memories.Played(leftOut);
+            Activate();
+            if (inViewer is { } index) _vm?.OpenMemoriesInViewer(shots, index);
         };
         window.Show(this);
     }

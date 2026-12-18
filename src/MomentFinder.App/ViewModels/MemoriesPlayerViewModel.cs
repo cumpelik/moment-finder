@@ -1,0 +1,537 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using MomentFinder.App.Video;
+using MomentFinder.Cloud;
+using MomentFinder.Library;
+using MomentFinder.Media;
+using MomentFinder.Memories;
+
+namespace MomentFinder.App.ViewModels;
+
+/// <summary>
+/// One of the two pictures of the memories show, lying over each other: one is on screen while the other gets the
+/// next shot ready behind it, then they change places with a fade. A photo is a bitmap; a video plays into the
+/// same picture through the stage's own player.
+/// </summary>
+public sealed partial class MemoriesStage : ObservableObject
+{
+    [ObservableProperty] private IImage? _picture;
+    /// <summary>The size the picture is shown in (a video's pixels may be wider than tall), before it is turned.</summary>
+    [ObservableProperty] private double _pictureWidth = 16;
+    [ObservableProperty] private double _pictureHeight = 9;
+    /// <summary>How the user turned the item.</summary>
+    [ObservableProperty] private int _rotation;
+    [ObservableProperty] private double _opacity;
+    /// <summary>The one coming in lies over the one going out.</summary>
+    [ObservableProperty] private int _zIndex;
+
+    /// <summary>A video's picture got new pixels: the image has to be drawn again.</summary>
+    public event Action? FrameUpdated;
+
+    internal VideoPlayer? Video;
+    internal Shot? Shot;
+    internal bool Ready;
+    /// <summary>Which preparation is going on: a late answer of an older one is ignored.</summary>
+    internal int Version;
+    /// <summary>The video played to its end (its last picture stays).</summary>
+    internal bool Ended;
+
+    internal void RaiseFrame() => FrameUpdated?.Invoke();
+}
+
+/// <summary>
+/// Plays the shots of Memories one after another without a gap: the next one is always prepared behind the current
+/// one (a photo decoded, a video opened and standing on its first picture), and the two change places with a short
+/// fade. It never shows a wait: a shot that is not ready in time (a file still coming from the cloud) lets the
+/// current one stay a little longer, then another one plays in its place and it comes right after (PlayQueue).
+/// </summary>
+public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposable
+{
+    /// <summary>How long the current shot stays past its end for a next one that is nearly ready.</summary>
+    private const int HoldMs = 2500;
+    /// <summary>Waiting this long with nothing to show instead is said (a small line, the picture stays).</summary>
+    private const int SayWaitMs = 6000;
+    /// <summary>The very first shot: said sooner, there is no picture to look at yet.</summary>
+    private const int SayFirstWaitMs = 1500;
+    /// <summary>A file on this computer that is still not ready after this long will not be: left out.</summary>
+    private const int GiveUpMs = 15000;
+    public const int FadeMs = 450;
+
+    private readonly IReadOnlyList<Shot> _shots;
+    private readonly PlayQueue<Shot> _queue;
+    private readonly MainViewModel _main;
+    private readonly DispatcherTimer _tick;
+    private readonly Stopwatch _clock = new();
+    private readonly Stopwatch _late = new();
+    private readonly CancellationTokenSource _closing = new();
+    private readonly HashSet<long> _fetching = [];
+    private MemoriesStage _front;
+    private MemoriesStage _back;
+    /// <summary>The shot on screen.</summary>
+    private Shot? _current;
+    /// <summary>The shot that comes on screen the moment it is ready (another one in place of a late one, or asked for by the user).</summary>
+    private Shot? _awaiting;
+    /// <summary>What the stage behind should hold.</summary>
+    private Shot? _wanted;
+    /// <summary>The stage behind is still fading out: it takes its next shot after that.</summary>
+    private bool _fading;
+    private bool _disposed;
+
+    public MemoriesStage StageA { get; } = new();
+    public MemoriesStage StageB { get; } = new();
+
+    [ObservableProperty] private bool _isPaused;
+    [ObservableProperty] private string _caption = "";
+    [ObservableProperty] private string _detail = "";
+    [ObservableProperty] private string _counter = "";
+    /// <summary>Said small over the picture when there is nothing to go on with yet (the cloud is slow).</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasNotice))] private string _notice = "";
+    public bool HasNotice => Notice.Length > 0;
+    [ObservableProperty] private int _volume;
+    [ObservableProperty] private bool _isMuted;
+    [ObservableProperty] private bool _canGoBack;
+
+    /// <summary>The picture is decoded for this size.</summary>
+    public PixelSize ScreenSize { get; set; } = new(1920, 1080);
+
+    public event Action? CloseRequested;
+    /// <summary>The shot on screen in the ordinary viewer (who is who, turning, the bucket): its number among the shots.</summary>
+    public event Action<int>? ViewerRequested;
+
+    /// <summary>The shots that were left out: they did not come in time or could not be opened.</summary>
+    public IReadOnlyList<Shot> LeftOut => _queue.Dropped;
+
+    public MemoriesPlayerViewModel(IReadOnlyList<Shot> shots, MainViewModel main)
+    {
+        _shots = shots;
+        _queue = new PlayQueue<Shot>(shots);
+        _main = main;
+        _volume = main.Volume;
+        _front = StageA;
+        _back = StageB;
+        _tick = new DispatcherTimer(TimeSpan.FromMilliseconds(80), DispatcherPriority.Normal, (_, _) => Tick());
+        _tick.Stop();
+    }
+
+    public void Start()
+    {
+        _late.Restart();
+        _wanted = _queue.Next;
+        EnsureBack();
+        _tick.Start();
+        Log($"start {_shots.Count} shots");
+    }
+
+    // ---- the turn of the next shot ----
+
+    private void Tick()
+    {
+        if (_disposed) return;
+        FetchAhead();
+        if (IsPaused) return;
+        if (_awaiting != null)
+        {
+            // Asked for and never ready (a file that opens but shows nothing): the show goes on without it.
+            if (_awaitingFor.ElapsedMilliseconds >= GiveUpMs && Quick(_awaiting)) Failed(_back, _awaiting);
+            return;
+        }
+        if (_current != null)
+        {
+            var over = _front.Ended || _clock.ElapsedMilliseconds >= _current.LengthMs;
+            if (!over) return;
+            if (!_late.IsRunning) _late.Restart();
+            if (_queue.IsDone)
+            {
+                Finish();
+                return;
+            }
+        }
+        var waited = _late.ElapsedMilliseconds >= HoldMs;
+        var next = _queue.Take(s => ReferenceEquals(_back.Shot, s) && _back.Ready, Quick, waited, out var prepared);
+        if (next == null)
+        {
+            if (_queue.IsDone)
+            {
+                // The last ones were left out.
+                if (_current == null || _late.ElapsedMilliseconds >= HoldMs) Finish();
+                return;
+            }
+            if (_queue.Next is { } due && Quick(due))
+            {
+                if (_late.ElapsedMilliseconds >= GiveUpMs) Failed(_back, due);
+            }
+            else if (_current == null && _late.ElapsedMilliseconds >= SayFirstWaitMs) Notice = "Getting the first one from the cloud...";
+            else if (_late.ElapsedMilliseconds >= SayWaitMs) Notice = "Waiting for the next one from the cloud...";
+            return;
+        }
+        if (prepared)
+        {
+            Swap();
+            return;
+        }
+        // Another one in place of a late one: on screen as soon as it is ready (a moment).
+        Log($"in place of a late one: {next.Item.FileName}");
+        Await(next);
+    }
+
+    private readonly Stopwatch _awaitingFor = new();
+
+    /// <summary>This shot comes on screen the moment the stage behind has it ready.</summary>
+    private void Await(Shot shot)
+    {
+        _awaiting = shot;
+        _awaitingFor.Restart();
+        _wanted = shot;
+        EnsureBack();
+        // There already.
+        if (!_fading && ReferenceEquals(_back.Shot, shot) && _back.Ready) Swap();
+    }
+
+    /// <summary>A file on this computer (or fetched from the cloud already) is ready in a moment.</summary>
+    private static bool Quick(Shot shot) => MediaFiles.IsLocal(shot.Item);
+
+    /// <summary>The prepared stage comes on screen over the current one; the one that was on screen is freed after the fade.</summary>
+    private void Swap()
+    {
+        var gap = _late.IsRunning ? _late.ElapsedMilliseconds : 0;
+        (_front, _back) = (_back, _front);
+        _current = _front.Shot;
+        _awaiting = null;
+        _late.Reset();
+        _front.Ended = false;
+        _front.ZIndex = 1;
+        _back.ZIndex = 0;
+        _front.Opacity = 1;
+        if (_front.Shot is { IsVideo: true } && _front.Video is { } video)
+        {
+            video.Volume = IsMuted ? 0 : Volume;
+            if (!IsPaused) video.Resume();
+        }
+        // The one going out stands still under the fade: its sound ends as the new one's begins.
+        if (_back.Shot is { IsVideo: true }) _back.Video?.Pause();
+        _clock.Restart();
+        if (IsPaused) _clock.Stop();
+        Notice = "";
+        ShowCaption();
+        Log($"show {_queue.Position}/{_queue.Count} {_current?.Item.FileName} {(_current?.IsVideo == true ? $"{_current.StartMs}..{_current.EndMs}" : "photo")} late {gap} ms");
+
+        _fading = true;
+        _wanted = _queue.Next;
+        var gone = _back;
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (_disposed || !ReferenceEquals(gone, _back)) return;
+            _fading = false;
+            gone.Opacity = 0;
+            // What it showed is over: asked for again (the one before), it is prepared anew from its start.
+            gone.Shot = null;
+            gone.Ready = false;
+            EnsureBack();
+        }, TimeSpan.FromMilliseconds(FadeMs));
+    }
+
+    private void ShowCaption()
+    {
+        if (_current is not { } shot) return;
+        Caption = shot.Item.Taken.ToString("d. M. yyyy");
+        Detail = shot.Item.RelPath;
+        Counter = $"{_queue.Position} / {_queue.Count}";
+        CanGoBack = _queue.CanGoBack;
+    }
+
+    private void Finish()
+    {
+        Log($"end, left out {_queue.Dropped.Count}");
+        _tick.Stop();
+        CloseRequested?.Invoke();
+    }
+
+    // ---- getting the stage behind ready ----
+
+    /// <summary>The stage behind takes the shot wanted on it, unless it holds it already or is still fading out.</summary>
+    private void EnsureBack()
+    {
+        if (_fading || _disposed || ReferenceEquals(_back.Shot, _wanted)) return;
+        Prepare(_back, _wanted);
+    }
+
+    private void Prepare(MemoriesStage stage, Shot? shot)
+    {
+        var version = ++stage.Version;
+        stage.Shot = shot;
+        stage.Ready = false;
+        stage.Ended = false;
+        stage.Video?.Stop();
+        if (shot == null)
+        {
+            stage.Picture = null;
+            return;
+        }
+        if (shot.IsVideo) _ = PrepareVideoAsync(stage, shot, version);
+        else _ = PreparePhotoAsync(stage, shot, version);
+    }
+
+    private async Task PreparePhotoAsync(MemoriesStage stage, Shot shot, int version)
+    {
+        var (w, h) = (ScreenSize.Width, ScreenSize.Height);
+        DecodedImage? decoded = null;
+        try
+        {
+            decoded = await Task.Run(async () =>
+                ImageCodec.DecodeForDisplay(await MediaFiles.LocalPathAsync(shot.Item, _closing.Token, waited: true), w, h));
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // A file that does not open or did not come: left out below.
+        }
+        if (_disposed || stage.Version != version) return;
+        if (decoded == null)
+        {
+            Failed(stage, shot);
+            return;
+        }
+        var bitmap = new WriteableBitmap(new PixelSize(decoded.Width, decoded.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+        using (var fb = bitmap.Lock())
+        {
+            var rowBytes = decoded.Width * 4;
+            for (var y = 0; y < decoded.Height; y++)
+                System.Runtime.InteropServices.Marshal.Copy(decoded.Bgra, y * rowBytes, fb.Address + y * fb.RowBytes, rowBytes);
+        }
+        stage.Rotation = shot.Item.Rotation;
+        (stage.PictureWidth, stage.PictureHeight) = (decoded.Width, decoded.Height);
+        stage.Picture = bitmap;
+        IsReady(stage);
+    }
+
+    private async Task PrepareVideoAsync(MemoriesStage stage, Shot shot, int version)
+    {
+        string? path = null;
+        try
+        {
+            await VideoPlayer.LoadAsync();
+            // On this computer, or read from the cloud as it plays: only the part that plays comes.
+            path = await Task.Run(() => MediaFiles.LocalNow(shot.Item)) ?? await _main.Streams.UrlAsync(shot.Item, _closing.Token);
+        }
+        catch (Exception e) when (e is RcloneException or IOException or OperationCanceledException)
+        {
+            // Left out below.
+        }
+        if (_disposed || stage.Version != version) return;
+        if (path == null || !VideoPlayer.IsAvailable(out _))
+        {
+            Failed(stage, shot);
+            return;
+        }
+        stage.Video ??= CreatePlayer(stage);
+        stage.Picture = null;
+        stage.Rotation = shot.Item.Rotation;
+        stage.Video.Prepare(path, shot.StartMs);
+    }
+
+    private VideoPlayer CreatePlayer(MemoriesStage stage)
+    {
+        var video = new VideoPlayer();
+        video.FrameUpdated += () =>
+        {
+            if (video.Frame is not { } frame) return;
+            if (!ReferenceEquals(stage.Picture, frame))
+            {
+                (stage.PictureWidth, stage.PictureHeight) = (frame.PixelSize.Width * video.PixelAspect, frame.PixelSize.Height);
+                stage.Picture = frame;
+            }
+            stage.RaiseFrame();
+        };
+        video.Started += () =>
+        {
+            if (stage.Shot is { IsVideo: true } && !stage.Ready) IsReady(stage);
+        };
+        video.Ended += () =>
+        {
+            if (stage.Shot is { IsVideo: true }) stage.Ended = true;
+        };
+        video.Failed += () =>
+        {
+            if (stage.Shot is { IsVideo: true } shot) Failed(stage, shot);
+        };
+        video.BufferingChanged += () =>
+        {
+            // A video read from the cloud stands still while more of it comes: its time does not run meanwhile.
+            if (!ReferenceEquals(stage, _front) || IsPaused) return;
+            if (video.IsBuffering) _clock.Stop();
+            else _clock.Start();
+        };
+        return video;
+    }
+
+    private void IsReady(MemoriesStage stage)
+    {
+        stage.Ready = true;
+        // Waited for: on screen at once.
+        if (ReferenceEquals(stage, _back) && ReferenceEquals(_awaiting, stage.Shot)) Swap();
+    }
+
+    /// <summary>The shot cannot be shown: left out, and the one after it is prepared.</summary>
+    private void Failed(MemoriesStage stage, Shot shot)
+    {
+        Log($"failed {shot.Item.FileName}");
+        _queue.Drop(shot);
+        if (ReferenceEquals(stage, _front))
+        {
+            // It broke while playing (a stream that stopped coming): the next one takes over.
+            stage.Ended = true;
+            return;
+        }
+        if (ReferenceEquals(_awaiting, shot))
+        {
+            _awaiting = null;
+            // The current shot's time may be long over: the next one does not wait once more.
+            if (_current != null && !_late.IsRunning) _late.Restart();
+        }
+        stage.Shot = null;
+        _wanted = _queue.Next;
+        EnsureBack();
+    }
+
+    /// <summary>
+    /// What comes from the cloud is asked for ahead: the next few photos are fetched, and the gate that serves the
+    /// videos is started before the first of them is due.
+    /// </summary>
+    private void FetchAhead()
+    {
+        foreach (var shot in _queue.Ahead(4))
+        {
+            if (shot.Item.Remote == null || !_fetching.Add(shot.Item.Id)) continue;
+            var item = shot.Item;
+            if (shot.IsVideo)
+                _ = Quiet(async () =>
+                {
+                    if (MediaFiles.LocalNow(item) == null) await _main.Streams.UrlAsync(item, _closing.Token);
+                });
+            else
+                _ = Quiet(() => MediaFiles.LocalPathAsync(item, _closing.Token, waited: true));
+        }
+
+        static async Task Quiet(Func<Task> work)
+        {
+            try
+            {
+                await Task.Run(work);
+            }
+            catch (Exception e) when (e is RcloneException or IOException or OperationCanceledException)
+            {
+                // Said when its turn comes and it is still not here.
+            }
+        }
+    }
+
+    // ---- what the user does ----
+
+    [RelayCommand]
+    public void TogglePause()
+    {
+        IsPaused = !IsPaused;
+        if (_current == null) return;
+        if (IsPaused)
+        {
+            _clock.Stop();
+            if (_current.IsVideo) _front.Video?.Pause();
+        }
+        else
+        {
+            if (!_front.Ended) _clock.Start();
+            if (_current.IsVideo && !_front.Ended) _front.Video?.Resume();
+        }
+    }
+
+    /// <summary>The next shot now: at once when it is ready, otherwise the moment it is.</summary>
+    [RelayCommand]
+    public void Next()
+    {
+        if (_awaiting != null) return;
+        if (_queue.Next is not { } next)
+        {
+            Finish();
+            return;
+        }
+        _queue.Skip();
+        if (ReferenceEquals(_back.Shot, next) && _back.Ready && !_fading)
+        {
+            Swap();
+            return;
+        }
+        Await(next);
+    }
+
+    [RelayCommand]
+    public void Previous()
+    {
+        if (_awaiting != null || !_queue.Back()) return;
+        Await(_queue.Skip()!);
+    }
+
+    [RelayCommand]
+    private void Close() => CloseRequested?.Invoke();
+
+    /// <summary>The shot on screen in the ordinary viewer: who is who, turning it, the bucket.</summary>
+    [RelayCommand]
+    private void OpenInViewer()
+    {
+        if (_current is not { } shot) return;
+        var index = 0;
+        for (var i = 0; i < _shots.Count; i++)
+            if (ReferenceEquals(_shots[i], shot)) index = i;
+        ViewerRequested?.Invoke(index);
+    }
+
+    [RelayCommand]
+    private void ToggleMute() => IsMuted = !IsMuted;
+
+    public void ChangeVolume(int by) => Volume = Math.Clamp(Volume + by, 0, 100);
+
+    partial void OnVolumeChanged(int value)
+    {
+        if (value > 0 && IsMuted) IsMuted = false;
+        ApplyVolume();
+        _main.SaveVolume(value);
+    }
+
+    partial void OnIsMutedChanged(bool value) => ApplyVolume();
+
+    private void ApplyVolume()
+    {
+        if (_front.Video is { } video && _current is { IsVideo: true }) video.Volume = IsMuted ? 0 : Volume;
+    }
+
+    // ---- measuring (set MEMORIES_LOG to a file: when each shot came on screen and how late) ----
+
+    private static readonly string? LogPath = Environment.GetEnvironmentVariable("MEMORIES_LOG");
+    private static readonly Stopwatch LogClock = Stopwatch.StartNew();
+
+    private static void Log(string line)
+    {
+        if (LogPath == null) return;
+        try
+        {
+            File.AppendAllText(LogPath, $"{LogClock.ElapsedMilliseconds,8} {line}\n");
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _tick.Stop();
+        _closing.Cancel();
+        StageA.Video?.Dispose();
+        StageB.Video?.Dispose();
+    }
+}

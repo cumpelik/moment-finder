@@ -107,7 +107,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Thumbnails = new ThumbnailLoader(host.Indexer, host.Paths, host.Cloud.Streams);
         People = new PeopleViewModel(host, Thumbnails, () => Dispatcher.UIThread.Post(RebuildSidebar));
         Memories = new MemoriesViewModel(host, Thumbnails);
-        Memories.PlayRequested += PlayMemories;
+        Memories.PlayRequested += shots => MemoriesPlayerRequested?.Invoke(new MemoriesPlayerViewModel(shots, this), shots);
         host.Identity.Changed += () => Dispatcher.UIThread.Post(() =>
         {
             RebuildSidebar();
@@ -1448,8 +1448,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ShowMemories() => OpenMemories();
 
-    /// <summary>Plays the shots of the page Memories: each photo for its seconds, of each video only its chosen part.</summary>
-    private void PlayMemories(IReadOnlyList<Shot> shots, int photoSeconds)
+    /// <summary>The view opens the memories show: the player and the shots it plays.</summary>
+    public event Action<MemoriesPlayerViewModel, IReadOnlyList<Shot>>? MemoriesPlayerRequested;
+
+    /// <summary>
+    /// The shots of Memories in the ordinary viewer, standing on one of them: each photo, of each video its chosen
+    /// part (or the whole of it), with who is who, turning and the bucket.
+    /// </summary>
+    public void OpenMemoriesInViewer(IReadOnlyList<Shot> shots, int index)
     {
         var shotOf = new Dictionary<TileViewModel, Shot>(ReferenceEqualityComparer.Instance);
         var tiles = new List<TileViewModel>(shots.Count);
@@ -1463,7 +1469,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ? new PlaylistEntry(s.Item, s.StartMs, [(s.StartMs, s.EndMs)])
             : new PlaylistEntry(t.Item, 0));
         var chosen = new MomentChoice("Only the chosen moments", MomentKind.Match, []);
-        var player = new PlayerViewModel(entries, 0, autoPlay: true, new PlayerSettings(photoSeconds, Volume), this,
+        var player = new PlayerViewModel(entries, Math.Clamp(index, 0, shots.Count - 1), autoPlay: false, new PlayerSettings(SlideSeconds, Volume), this,
             [new MomentChoice("Whole videos", MomentKind.Whole, []), chosen], chosen);
         PlayerRequested?.Invoke(player, true);
     }

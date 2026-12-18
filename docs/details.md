@@ -4,7 +4,7 @@ What each part does, in detail. The short version is in the [README](../README.m
 
 - Finding: [Library](#library), [Search by description](#search-by-description),
   [People](#people-across-years-and-places), [Best moments](#best-moments), [Moved files](#moved-files)
-- Looking: [Viewer and slideshow](#viewer-and-slideshow), [Buckets](#buckets),
+- Looking: [Viewer and slideshow](#viewer-and-slideshow), [Memories](#memories), [Buckets](#buckets),
   [360 photos and videos](#360-photos-and-videos), [Apple Photos](#apple-photos)
 - Cloud: [The library in a cloud](#the-library-in-a-cloud), [A folder and the cloud](#a-folder-and-the-cloud),
   [A folder in the cloud as a source](#a-folder-in-the-cloud-as-a-source),
@@ -53,6 +53,26 @@ and keeps its thumbnail, people, buckets and analysis.
 ## Viewer and slideshow
 
 Play all, Shuffle, photos for N seconds, videos whole or only the matching part.
+
+## Memories
+
+A page on the left: choose who (one or more named people, any of them or only where they are together;
+nobody means everybody), where (the whole library, a source or one folder), the years, photos and videos or
+only one of them, the order (oldest first, newest first, shuffled) and how much: everything, the best of each
+year (about N minutes a year) or the best of it all (about N minutes in total). What that gives shows right
+below as pictures in the order they play; a shot is taken out with the cross on it. A person's tab and a
+folder's tab open the page for them.
+
+Of a video only the moments play where the chosen people are big on the screen, each at most as long as
+chosen. When not everything fits the asked length, the best is taken and spread over the days, months and
+years, so one afternoon of a hundred photos does not take the place of the rest of the year.
+
+The show never stops to load: the next shot is prepared behind the one on screen (a video stands opened on
+its first picture, silent) and the two change places with a short fade. A file that is not here from the cloud
+when its turn comes lets another shot play in its place and comes right after it; one that is late twice is
+left out, and the page says which ones were. 360 photos and videos are not in the show.
+
+`momentfinder memories --person Eva --per-year 3` lists what would play.
 
 ## Buckets
 
