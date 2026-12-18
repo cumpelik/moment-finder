@@ -9,7 +9,7 @@ namespace MomentFinder.App.Views;
 
 /// <summary>
 /// The memories show, full screen. Keys: Space pause / go on, Left / Right the one before / the next one,
-/// Up / Down volume, F full screen, Esc back. The bars come up when the mouse moves.
+/// Up / Down volume, M music, F full screen, Esc back. The bars come up when the mouse moves.
 /// </summary>
 public partial class MemoriesWindow : Window
 {
@@ -99,6 +99,7 @@ public partial class MemoriesWindow : Window
             case Key.Space: _vm.TogglePause(); ShowBars(); break;
             case Key.Right: _vm.Next(); break;
             case Key.Left: _vm.Previous(); break;
+            case Key.M when _vm.HasMusic: _vm.MusicOn = !_vm.MusicOn; ShowBars(); break;
             case Key.Up: _vm.ChangeVolume(5); ShowBars(); break;
             case Key.Down: _vm.ChangeVolume(-5); ShowBars(); break;
             default: return;

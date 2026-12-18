@@ -104,6 +104,13 @@
                     <TextBlock Text="{Binding Detail}" Opacity="0.75" FontSize="12" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <ToggleButton IsChecked="{Binding MusicOn}" IsVisible="{Binding HasMusic}" Margin="0,0,6,0"
+                                  ToolTip.Tip="Music from your music folder under the show (M); it goes quieter while a video plays">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <mi:MaterialIcon Kind="MusicNoteOutline" />
+                            <TextBlock Text="Music" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ToggleButton>
                     <Button Command="{Binding ToggleMuteCommand}" ToolTip.Tip="Sound on / off (Up / Down: volume)">
                         <Panel>
                             <mi:MaterialIcon Kind="VolumeHigh" IsVisible="{Binding !IsMuted}" />

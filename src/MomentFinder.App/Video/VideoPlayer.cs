@@ -97,6 +97,9 @@ public sealed class VideoPlayer : IDisposable
 
     public static bool IsLoaded => _libVlc != null || _initError != null;
 
+    /// <summary>The one libVLC of the application, once loaded: for what plays beside the videos (the show's music).</summary>
+    internal static LibVLC? Shared => _libVlc;
+
     public static bool IsAvailable(out string? error)
     {
         if (_libVlc == null && _initError == null)

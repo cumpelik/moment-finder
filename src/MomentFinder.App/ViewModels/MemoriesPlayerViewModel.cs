@@ -107,8 +107,13 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
     /// <summary>The shots that were left out: they did not come in time or could not be opened.</summary>
     public IReadOnlyList<Shot> LeftOut => _queue.Dropped;
 
-    public MemoriesPlayerViewModel(IReadOnlyList<Shot> shots, MainViewModel main)
+    /// <param name="musicFolder">A folder with music to play under the show; null: none.</param>
+    /// <param name="musicOn">The music plays from the start (the user's choice of the last time).</param>
+    public MemoriesPlayerViewModel(IReadOnlyList<Shot> shots, MainViewModel main, string? musicFolder = null, bool musicOn = true)
     {
+        _musicFolder = musicFolder;
+        _musicOn = musicOn;
+        HasMusic = musicFolder != null;
         _shots = shots;
         _queue = new PlayQueue<Shot>(shots);
         _main = main;
@@ -126,6 +131,56 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         EnsureBack();
         _tick.Start();
         Log($"start {_shots.Count} shots");
+    }
+
+    // ---- the music under the show ----
+
+    private readonly string? _musicFolder;
+    private MusicPlayer? _music;
+    private bool _musicAsked;
+
+    /// <summary>A folder with music is set: the bar has its button.</summary>
+    public bool HasMusic { get; }
+    /// <summary>The music plays (the button in the bar); remembered for the next show.</summary>
+    [ObservableProperty] private bool _musicOn;
+
+    partial void OnMusicOnChanged(bool value)
+    {
+        _main.Memories.PlayMusic = value;
+        if (!value) _music?.Pause();
+        else if (_music != null)
+        {
+            if (!IsPaused) _music.Resume();
+        }
+        else if (_current != null) _ = StartMusicAsync();
+    }
+
+    /// <summary>
+    /// The pieces of the folder in an order of this show's own, started with the first shot. Under a video it is
+    /// turned down (every video: whether one has sound is not known before it plays).
+    /// </summary>
+    private async Task StartMusicAsync()
+    {
+        if (_musicAsked || _musicFolder == null || !MusicOn) return;
+        _musicAsked = true;
+        try
+        {
+            await VideoPlayer.LoadAsync();
+            var pieces = await Task.Run(() =>
+            {
+                var all = MovieRenderer.MusicIn(_musicFolder).ToArray();
+                Random.Shared.Shuffle(all);
+                return all;
+            });
+            if (_disposed || pieces.Length == 0 || !VideoPlayer.IsAvailable(out _)) return;
+            _music = new MusicPlayer(pieces, IsMuted ? 0 : Volume) { IsUnder = _current is { IsVideo: true } };
+            _music.Start();
+            if (IsPaused || !MusicOn) _music.Pause();
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException)
+        {
+            // No libVLC or the folder is away: the show plays without music.
+        }
     }
 
     // ---- the turn of the next shot ----
@@ -166,6 +221,7 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
             {
                 if (_late.ElapsedMilliseconds >= GiveUpMs) Failed(_back, due);
             }
+            else if (_cloudSilent && _late.ElapsedMilliseconds >= SayWaitMs) Notice = "The cloud does not answer yet. Still trying...";
             else if (_current == null && _late.ElapsedMilliseconds >= SayFirstWaitMs) Notice = "Getting the first one from the cloud...";
             else if (_late.ElapsedMilliseconds >= SayWaitMs) Notice = "Waiting for the next one from the cloud...";
             return;
@@ -218,8 +274,12 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         _clock.Restart();
         if (IsPaused) _clock.Stop();
         Notice = "";
+        _cloudSilent = false;
         ShowCaption();
-        Log($"show {_queue.Position}/{_queue.Count} {_current?.Item.FileName} {(_current?.IsVideo == true ? $"{_current.StartMs}..{_current.EndMs}" : "photo")} late {gap} ms");
+        if (_music != null) _music.IsUnder = _current is { IsVideo: true };
+        else _ = StartMusicAsync();
+        Log($"show {_queue.Position}/{_queue.Count} {_current?.Item.FileName} {(_current?.IsVideo == true ? $"{_current.StartMs}..{_current.EndMs}" : "photo")} late {gap} ms" +
+            (_music != null ? $", music {_music.State}" : ""));
 
         _fading = true;
         _wanted = _queue.Next;
@@ -281,14 +341,24 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
     {
         var (w, h) = (ScreenSize.Width, ScreenSize.Height);
         DecodedImage? decoded = null;
-        try
+        while (true)
         {
-            decoded = await Task.Run(async () =>
-                ImageCodec.DecodeForDisplay(await MediaFiles.LocalPathAsync(shot.Item, _closing.Token, waited: true), w, h));
-        }
-        catch (Exception e) when (e is not OutOfMemoryException)
-        {
-            // A file that does not open or did not come: left out below.
+            var cloud = false;
+            try
+            {
+                decoded = await Task.Run(async () =>
+                    ImageCodec.DecodeForDisplay(await MediaFiles.LocalPathAsync(shot.Item, _closing.Token, waited: true), w, h));
+            }
+            catch (RcloneException)
+            {
+                cloud = true;
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                // A file that does not open: left out below.
+            }
+            if (_disposed || stage.Version != version) return;
+            if (!cloud || !await CloudAgainAsync(stage, shot, version)) break;
         }
         if (_disposed || stage.Version != version) return;
         if (decoded == null)
@@ -312,15 +382,22 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
     private async Task PrepareVideoAsync(MemoriesStage stage, Shot shot, int version)
     {
         string? path = null;
-        try
+        while (true)
         {
-            await VideoPlayer.LoadAsync();
-            // On this computer, or read from the cloud as it plays: only the part that plays comes.
-            path = await Task.Run(() => MediaFiles.LocalNow(shot.Item)) ?? await _main.Streams.UrlAsync(shot.Item, _closing.Token);
-        }
-        catch (Exception e) when (e is RcloneException or IOException or OperationCanceledException)
-        {
-            // Left out below.
+            try
+            {
+                await VideoPlayer.LoadAsync();
+                // On this computer, or read from the cloud as it plays: only the part that plays comes.
+                path = await Task.Run(() => MediaFiles.LocalNow(shot.Item)) ?? await _main.Streams.UrlAsync(shot.Item, _closing.Token);
+            }
+            catch (Exception e) when (e is RcloneException or IOException or OperationCanceledException)
+            {
+                // No address this time.
+            }
+            if (_disposed || stage.Version != version) return;
+            // No address for a video in the cloud: its gate did not start (a busy line, a busy computer). That is
+            // not the video's fault: asked again in a while.
+            if (path != null || shot.Item.Remote == null || !await CloudAgainAsync(stage, shot, version)) break;
         }
         if (_disposed || stage.Version != version) return;
         if (path == null || !VideoPlayer.IsAvailable(out _))
@@ -333,6 +410,38 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         stage.Rotation = shot.Item.Rotation;
         stage.Video.Prepare(path, shot.StartMs);
     }
+
+    /// <summary>How often the cloud is asked again for one shot before it is given up.</summary>
+    private const int CloudTries = 40;
+    private readonly Dictionary<Shot, int> _cloudTries = new(ReferenceEqualityComparer.Instance);
+    /// <summary>The cloud did not answer for a shot: said in the notice while nothing else can play.</summary>
+    private bool _cloudSilent;
+
+    /// <summary>
+    /// The cloud did not give a shot (its gate did not start, the download broke): waits a few seconds and says
+    /// whether to ask again. A cloud that does not answer for a moment must not empty the whole show: the shots
+    /// stay in their order and the show waits (or plays what is on this computer meanwhile).
+    /// </summary>
+    private async Task<bool> CloudAgainAsync(MemoriesStage stage, Shot shot, int version)
+    {
+        var tries = _cloudTries.GetValueOrDefault(shot) + 1;
+        _cloudTries[shot] = tries;
+        if (tries > CloudTries) return false;
+        _cloudSilent = true;
+        Log($"the cloud did not give {shot.Item.FileName}, try {tries}");
+        try
+        {
+            await Task.Delay(3000, _closing.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        return !_disposed && stage.Version == version;
+    }
+
+    /// <summary>A video read from the cloud that broke off is opened once more before it is left out.</summary>
+    private readonly HashSet<Shot> _reopened = new(ReferenceEqualityComparer.Instance);
 
     private VideoPlayer CreatePlayer(MemoriesStage stage)
     {
@@ -357,7 +466,17 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         };
         video.Failed += () =>
         {
-            if (stage.Shot is { IsVideo: true } shot) Failed(stage, shot);
+            if (stage.Shot is not { IsVideo: true } shot) return;
+            // Being prepared from the cloud and the stream broke: once more, from the gate as it is now.
+            if (ReferenceEquals(stage, _back) && shot.Item.Remote != null && _reopened.Add(shot))
+            {
+                Log($"the stream of {shot.Item.FileName} broke, opened again");
+                var version = ++stage.Version;
+                stage.Ready = false;
+                _ = PrepareVideoAsync(stage, shot, version);
+                return;
+            }
+            Failed(stage, shot);
         };
         video.BufferingChanged += () =>
         {
@@ -441,11 +560,13 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         {
             _clock.Stop();
             if (_current.IsVideo) _front.Video?.Pause();
+            _music?.Pause();
         }
         else
         {
             if (!_front.Ended) _clock.Start();
             if (_current.IsVideo && !_front.Ended) _front.Video?.Resume();
+            if (MusicOn) _music?.Resume();
         }
     }
 
@@ -506,6 +627,7 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
     private void ApplyVolume()
     {
         if (_front.Video is { } video && _current is { IsVideo: true }) video.Volume = IsMuted ? 0 : Volume;
+        if (_music != null) _music.Volume = IsMuted ? 0 : Volume;
     }
 
     // ---- measuring (set MEMORIES_LOG to a file: when each shot came on screen and how late) ----
@@ -533,5 +655,6 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         _closing.Cancel();
         StageA.Video?.Dispose();
         StageB.Video?.Dispose();
+        _music?.Dispose();
     }
 }

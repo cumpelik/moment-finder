@@ -26,7 +26,11 @@ public sealed record MemoriesPlace(string Name, long? SourceId, string Folder)
 public sealed class ShotTile(Shot shot)
 {
     public Shot Shot { get; } = shot;
-    public TileViewModel Tile { get; } = new(shot.Item, shot.IsVideo ? shot.StartMs + Math.Min(1000, shot.LengthMs / 2) : 0);
+    /// <summary>
+    /// A video on this computer shows the picture of its moment. One in the cloud shows its usual thumbnail: the
+    /// moment's picture would be read from the cloud for every tile, over the line the show needs.
+    /// </summary>
+    public TileViewModel Tile { get; } = new(shot.Item, shot.IsVideo && shot.Item.Remote == null ? shot.StartMs + Math.Min(1000, shot.LengthMs / 2) : 0);
     public bool IsVideo => Shot.IsVideo;
     public string When => Shot.Item.Taken.ToString("d. M. yyyy");
     public string Length => Format.Duration(Shot.LengthMs);
@@ -60,6 +64,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         Thumbnails = thumbnails;
         Movies = movies;
         _musicFolder = host.Db.GetSetting("music_folder") ?? "";
+        _playMusic = host.Db.GetSetting("memories_music") != "0";
         _moviesFolder = host.Db.GetSetting("movies_folder") is { Length: > 0 } chosen ? chosen : DefaultMoviesFolder();
         _debounce = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) =>
         {
@@ -392,7 +397,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
     private static string Names(List<string> names) =>
         names.Count <= 1 ? string.Concat(names) : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1];
 
-    /// <summary>A folder with music; pieces of it play under a video. Chosen once, used for every video.</summary>
+    /// <summary>A folder with music; pieces of it play under the show and under a video. Chosen once, used every time.</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasMusic), nameof(MusicText))] private string _musicFolder;
     public bool HasMusic => MusicFolder.Length > 0;
     public string MusicText => !HasMusic ? "No music"
@@ -403,6 +408,11 @@ public sealed partial class MemoriesViewModel : ObservableObject
 
     [RelayCommand]
     private void NoMusic() => MusicFolder = "";
+
+    /// <summary>The music plays under the show here too, not only in the videos made (the show's bar has the same switch).</summary>
+    [ObservableProperty] private bool _playMusic;
+
+    partial void OnPlayMusicChanged(bool value) => _host.Db.SetSettingSoon("memories_music", value ? "1" : "0");
 
     /// <summary>Where the videos are saved.</summary>
     [ObservableProperty] private string _moviesFolder;

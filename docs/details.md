@@ -75,7 +75,12 @@ calmest eight seconds.
 The show never stops to load: the next shot is prepared behind the one on screen (a video stands opened on
 its first picture, silent) and the two change places with a short fade. A file that is not here from the cloud
 when its turn comes lets another shot play in its place and comes right after it; one that is late twice is
-left out, and the page says which ones were. 360 photos and videos are not in the show.
+left out, and the page says which ones were. A cloud that does not answer at all for a while (its gate did
+not start) leaves the shots where they are: the show waits and says so, then goes on. 360 photos and videos
+are not in the show.
+
+Music from the folder chosen on the page plays under the show too (a switch on the page and in the show's
+bar, the key M): the pieces in a new order each time, quieter while a video plays.
 
 **Make a video** turns what the page shows into a file (MP4, 1920 x 1080, H.264 and AAC: it plays on a phone
 and a television). Photos zoom slowly, towards the person you named on them; shots fade into each other for
