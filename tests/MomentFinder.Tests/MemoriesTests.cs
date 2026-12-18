@@ -192,6 +192,65 @@ public class MemoriesTests
     }
 
     [Fact]
+    public void OfASeriesOfTheSameViewTheBestOneStays()
+    {
+        float[] Unit(double angle) => [(float)Math.Cos(angle), (float)Math.Sin(angle)];
+        // Three of the same view within a minute (the middle one is the best), another view right after, and the
+        // first view once more in the evening, only roughly alike.
+        var shots = new List<Shot>
+        {
+            Photo(1, At(2020, 7, 1, 10), 0.5), Photo(2, At(2020, 7, 1, 10) + 20_000, 0.9), Photo(3, At(2020, 7, 1, 10) + 40_000, 0.6),
+            Photo(4, At(2020, 7, 1, 10) + 60_000, 0.5), Photo(5, At(2020, 7, 1, 19), 0.5), Photo(6, At(2020, 7, 1, 19) + 10_000, 0.5),
+        };
+        var vectors = new Dictionary<long, float[]?>
+        {
+            [1] = Unit(0), [2] = Unit(0.05), [3] = Unit(0.1), [4] = Unit(1.2),
+            // 0.3 rad from the first view: alike 0.955, not enough hours later.
+            [5] = Unit(0.3),
+            // Not known to the search yet.
+            [6] = null,
+        };
+        var kept = MemoriesBuilder.OneOfEachView(shots, id => vectors[id]);
+        Assert.Equal([2L, 4, 5, 6], kept.Select(s => s.Item.Id));
+    }
+
+    [Fact]
+    public void AVideoWithoutNamedPeopleGivesItsMostTypicalPart()
+    {
+        // A minute: the ground at the start, the view for most of it, the swing away at the end.
+        var frames = new List<Vectors.VectorRow>();
+        for (var t = 0; t < 60_000; t += 5000)
+            frames.Add(new Vectors.VectorRow(1, t, t < 10_000 ? [0f, 1f] : t >= 50_000 ? [-1f, 0f] : [1f, 0.01f * (t / 5000 - 6)]));
+        var (start, end) = MemoriesBuilder.CalmCut(60_000, frames, 8000);
+        Assert.Equal(8000, end - start);
+        Assert.InRange(start, 10_000, 42_000);
+        // Shorter than a cut: the whole of it; nothing known about it: its middle.
+        Assert.Equal((0, 5000), MemoriesBuilder.CalmCut(5000, [], 8000));
+        Assert.Equal((26_000, 34_000), MemoriesBuilder.CalmCut(60_000, [], 8000));
+    }
+
+    [Fact]
+    public void AFolderWithNobodyChosenHasItsViewsAndItsPeople()
+    {
+        using var p = new People();
+        var photo = p.Photo("trip/a.jpg", At(2023, 6, 1));
+        var eva = p.Photo("trip/eva.jpg", At(2023, 6, 1, 13), p.Eva);
+        var view = p.Video("trip/view.mp4", At(2023, 6, 2));
+        var ski = p.Video("trip/ski.mp4", At(2023, 6, 3), (p.Eva, 20));
+        p.Photo("other/b.jpg", At(2023, 6, 4));
+
+        var plan = p.Builder.Build(new MemoriesOptions { SourceId = p.Source.Id, Folder = "trip" });
+        Assert.Equal([photo, eva, view, ski], plan.Shots.Select(s => s.Item.Id));
+        // The video with nobody named plays its middle, eight seconds; the other one Eva's moment.
+        Assert.Equal((26_000, 34_000), (plan.Shots[2].StartMs, plan.Shots[2].EndMs));
+        Assert.InRange(plan.Shots[3].StartMs, 18_000, 20_000);
+        // Somebody named is worth more than a view, a moving view more than a still one.
+        Assert.True(plan.Shots[1].Worth > plan.Shots[2].Worth && plan.Shots[2].Worth > plan.Shots[0].Worth);
+        // With somebody chosen the views are not there.
+        Assert.Equal([eva, ski], p.Builder.Build(new MemoriesOptions { SourceId = p.Source.Id, Folder = "trip", PersonIds = [p.Eva] }).Shots.Select(s => s.Item.Id));
+    }
+
+    [Fact]
     public void AFileInTheLibraryTwiceShowsOnceAnd360IsLeftOut()
     {
         using var p = new People();

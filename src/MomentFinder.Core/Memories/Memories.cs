@@ -66,8 +66,11 @@ public sealed record Shot(MediaItem Item, int StartMs, int EndMs, double Worth, 
     public bool IsVideo => Kind == ShotKind.Video;
 }
 
-/// <summary>The shots in the order they play, how long they take together, and what was left out and why.</summary>
-public sealed record MemoriesPlan(IReadOnlyList<Shot> Shots, long TotalMs, int LeftOut360)
+/// <summary>
+/// The shots in the order they play, how long they take together, and what was left out and why: 360 items, and
+/// photos of a series of the same view that gave its best one.
+/// </summary>
+public sealed record MemoriesPlan(IReadOnlyList<Shot> Shots, long TotalMs, int LeftOut360, int LeftOutAlike = 0)
 {
     public static readonly MemoriesPlan Empty = new([], 0, 0);
 }

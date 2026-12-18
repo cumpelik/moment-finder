@@ -584,13 +584,16 @@ int MemoriesCommand(string[] a)
         }
     }
     if (o.Folder != null && o.SourceId == null) return Fail("--folder needs --source");
-    var plan = new MemoriesBuilder(host.Repo, host.People).Build(o with { PersonIds = persons }, Environment.TickCount);
+    // What the search knows about the pictures tells photos of the same view apart and finds the calm part of a video.
+    host.TryLoadSceneModel();
+    var plan = new MemoriesBuilder(host.Repo, host.People, host.SceneIndex).Build(o with { PersonIds = persons }, Environment.TickCount);
     foreach (var shot in plan.Shots)
         Console.WriteLine(shot.IsVideo
             ? $"{shot.Item.Taken:yyyy-MM-dd HH:mm}  {shot.Worth:0.00}  {shot.Item.RelPath}  {TimeSpan.FromMilliseconds(shot.StartMs):mm\\:ss} to {TimeSpan.FromMilliseconds(shot.EndMs):mm\\:ss}"
             : $"{shot.Item.Taken:yyyy-MM-dd HH:mm}  {shot.Worth:0.00}  {shot.Item.RelPath}");
     Console.WriteLine($"{plan.Shots.Count(s => !s.IsVideo)} photos and {plan.Shots.Count(s => s.IsVideo)} video moments, {TimeSpan.FromMilliseconds(plan.TotalMs):h\\:mm\\:ss}" +
-        (plan.LeftOut360 > 0 ? $" ({plan.LeftOut360} in 360 left out)" : ""));
+        (plan.LeftOut360 > 0 ? $" ({plan.LeftOut360} in 360 left out)" : "") +
+        (plan.LeftOutAlike > 0 ? $" ({plan.LeftOutAlike} look-alike photos left out)" : ""));
     return 0;
 }
 

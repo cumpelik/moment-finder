@@ -279,7 +279,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         MemoriesPlan plan;
         try
         {
-            plan = await Task.Run(() => new MemoriesBuilder(_host.Repo, _host.People).Build(options, seed));
+            plan = await Task.Run(() => new MemoriesBuilder(_host.Repo, _host.People, _host.SceneIndex).Build(options, seed));
         }
         catch (Exception e) when (e is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
         {
@@ -289,11 +289,13 @@ public sealed partial class MemoriesViewModel : ObservableObject
         if (version != _version) return;
         Working = false;
         _leftOut360 = plan.LeftOut360;
+        _leftOutAlike = plan.LeftOutAlike;
         Shots = new ObservableCollection<ShotTile>(plan.Shots.Where(s => !_removed.Contains((s.Item.Id, s.StartMs))).Select(s => new ShotTile(s)));
         Summarize();
     }
 
     private int _leftOut360;
+    private int _leftOutAlike;
 
     /// <summary>What the shots shown come to, or why there are none.</summary>
     private void Summarize()
@@ -306,8 +308,11 @@ public sealed partial class MemoriesViewModel : ObservableObject
         var parts = new List<string>();
         if (photos > 0) parts.Add(Format.Count(photos, "photo", "photos"));
         if (moments > 0) parts.Add(Format.Count(moments, "video moment", "video moments"));
+        var notes = new List<string>();
+        if (_leftOutAlike > 0) notes.Add($"of photos of the same view the best one: {Format.Count(_leftOutAlike, "look-alike", "look-alikes")} left out");
+        if (_leftOut360 > 0) notes.Add($"{Format.Count(_leftOut360, "360 item", "360 items")} left out: they need looking around");
         Summary = shots.Count == 0 ? "" : $"{string.Join(" and ", parts)}, {Format.Span(TimeSpan.FromMilliseconds(shots.Sum(s => (long)s.LengthMs)))}" +
-            (_leftOut360 > 0 ? $"  ({Format.Count(_leftOut360, "360 item", "360 items")} left out: they need looking around)" : "");
+            (notes.Count > 0 ? $"  ({string.Join("; ", notes)})" : "");
         EmptyText = shots.Count > 0 ? ""
             : _removed.Count > 0 ? "Everything was taken out."
             : NobodyNamed && Who.Count == 0 && _host.Repo.Years() == null ? "The library is empty: add a folder with photos and videos first."

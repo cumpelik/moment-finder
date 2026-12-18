@@ -65,7 +65,12 @@ folder's tab open the page for them.
 
 Of a video only the moments play where the chosen people are big on the screen, each at most as long as
 chosen. When not everything fits the asked length, the best is taken and spread over the days, months and
-years, so one afternoon of a hundred photos does not take the place of the rest of the year.
+years, so one afternoon of a hundred photos does not take the place of the rest of the year. Of a series of
+the same view (the same people at the same spot a few seconds apart) only the best photo is taken then.
+
+Memories of a folder (a trip) start with nobody chosen and three minutes in total: the photos with the people
+you named first, the best moments of the videos, and of a video nobody named is in (the view from the top) its
+calmest eight seconds.
 
 The show never stops to load: the next shot is prepared behind the one on screen (a video stands opened on
 its first picture, silent) and the two change places with a short fade. A file that is not here from the cloud
