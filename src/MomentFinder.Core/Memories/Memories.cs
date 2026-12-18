@@ -48,6 +48,11 @@ public sealed record MemoriesOptions
     public int PhotoSeconds { get; init; } = 5;
     /// <summary>The longest a single moment of a video plays (its middle is taken when it is longer).</summary>
     public int MomentSeconds { get; init; } = 12;
+    /// <summary>
+    /// 360 videos that are not ready (only in the cloud, without a playing copy) are taken too: a video made of them
+    /// downloads them first. Off: only those that are ready.
+    /// </summary>
+    public bool Prepare360 { get; init; }
 }
 
 public enum ShotKind
@@ -64,13 +69,19 @@ public sealed record Shot(MediaItem Item, int StartMs, int EndMs, double Worth, 
 {
     public int LengthMs => EndMs - StartMs;
     public bool IsVideo => Kind == ShotKind.Video;
+    /// <summary>A 360 video: a view follows Track (a person's path in it; null: whoever of PersonIds is there).</summary>
+    public bool Is360 => IsVideo && Media.Fisheye360.IsDualFisheye(Item.RelPath);
+    public long? Track { get; init; }
+    public IReadOnlyList<long> PersonIds { get; init; } = [];
 }
 
 /// <summary>
 /// The shots in the order they play, how long they take together, and what was left out and why: 360 items, and
 /// photos of a series of the same view that gave its best one.
 /// </summary>
-public sealed record MemoriesPlan(IReadOnlyList<Shot> Shots, long TotalMs, int LeftOut360, int LeftOutAlike = 0)
+/// <param name="LeftOut360">360 photos (not in Memories yet).</param>
+/// <param name="Unready360">360 videos not ready (only in the cloud) and not to be prepared.</param>
+public sealed record MemoriesPlan(IReadOnlyList<Shot> Shots, long TotalMs, int LeftOut360, int LeftOutAlike = 0, int Unready360 = 0)
 {
     public static readonly MemoriesPlan Empty = new([], 0, 0);
 }

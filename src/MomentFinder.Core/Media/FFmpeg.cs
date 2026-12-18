@@ -320,6 +320,42 @@ public static class FFmpeg
         }
     }
 
+    /// <summary>The size of the first video stream (as stored) and the range of its values, and whether there is sound.</summary>
+    public sealed record Streams(int Width, int Height, bool FullRange, bool HasAudio);
+
+    public static async Task<Streams?> ProbeStreamsAsync(string file, CancellationToken ct = default)
+    {
+        if (FfprobePath.Value is not { } ffprobe) return null;
+        var (code, stdout, _) = await RunAsync(ffprobe,
+            ["-v", "error", "-print_format", "json", "-show_entries", "stream=codec_type,width,height,pix_fmt,color_range", file], ct);
+        if (code != 0) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(stdout);
+            int width = 0, height = 0;
+            bool full = false, audio = false;
+            foreach (var s in doc.RootElement.GetProperty("streams").EnumerateArray())
+            {
+                var type = s.TryGetProperty("codec_type", out var t) ? t.GetString() : null;
+                if (type == "audio") audio = true;
+                if (type != "video" || width > 0) continue;
+                width = s.TryGetProperty("width", out var w) ? w.GetInt32() : 0;
+                height = s.TryGetProperty("height", out var h) ? h.GetInt32() : 0;
+                full = s.TryGetProperty("color_range", out var r) && r.GetString() == "pc" ||
+                       s.TryGetProperty("pix_fmt", out var f) && f.GetString()?.StartsWith("yuvj", StringComparison.Ordinal) == true;
+            }
+            return new Streams(width, height, full, audio);
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A running ffmpeg with its input, output and errors to read and write (piping pictures to it or from it).</summary>
+    public static Process StartFfmpeg(IEnumerable<string> args) =>
+        Start(FfmpegPath.Value ?? throw new InvalidOperationException("ffmpeg is not installed"), args);
+
     /// <summary>Runs ffmpeg with these arguments (in the background's priority); the exit code and what it said.</summary>
     public static async Task<(int Code, string Errors)> RunFfmpegAsync(IEnumerable<string> args, CancellationToken ct = default)
     {

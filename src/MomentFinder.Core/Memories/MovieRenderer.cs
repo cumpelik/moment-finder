@@ -10,7 +10,8 @@ using MomentFinder.People;
 namespace MomentFinder.Memories;
 
 /// <summary>One shot of a movie: a photo for its length, or a part of a video.</summary>
-public sealed record MovieShot(long MediaId, int StartMs, int EndMs, bool IsVideo);
+/// <param name="Track">A 360 video: the path of the person the view follows (null: whoever of PersonIds is there).</param>
+public sealed record MovieShot(long MediaId, int StartMs, int EndMs, bool IsVideo, long? Track = null, IReadOnlyList<long>? PersonIds = null);
 
 /// <summary>What a movie is made of: the shots in their order, the picture it opens with, and where its music is taken from.</summary>
 public sealed record MovieSpec
@@ -23,9 +24,11 @@ public sealed record MovieSpec
     public string? MusicFolder { get; init; }
     /// <summary>Which pieces of the music are taken (the same number: the same ones).</summary>
     public int Seed { get; init; }
+    /// <summary>A 360 video only in the cloud is downloaded for it (otherwise it is left out, said why).</summary>
+    public bool Prepare360 { get; init; }
 
     public static MovieSpec Of(IEnumerable<Shot> shots) =>
-        new() { Shots = shots.Select(s => new MovieShot(s.Item.Id, s.StartMs, s.EndMs, s.IsVideo)).ToList() };
+        new() { Shots = shots.Select(s => new MovieShot(s.Item.Id, s.StartMs, s.EndMs, s.IsVideo, s.Track, s.PersonIds)).ToList() };
 }
 
 /// <summary>How far a movie is: steps done of all, and what is being done.</summary>
@@ -113,37 +116,48 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
         if (spec.TitleImage is { } title && File.Exists(title))
             clips.Add(new Clip { Still = true, Title = true, Source = title, Frames = TitleFrames, Key = "title:" + Hash(await File.ReadAllBytesAsync(title, ct)), Name = "the title" });
         var items = repo.Get(spec.Shots.Select(s => s.MediaId).Distinct().ToList());
+        // The views of 360 videos take the longest: each is a step of its own, the others are quick.
+        var views = spec.Shots.Count(s => s.IsVideo && items.TryGetValue(s.MediaId, out var v) && Fisheye360.IsDualFisheye(v.RelPath));
+        var steps = views + spec.Shots.Count + clips.Count + 2;
+        var viewsDone = 0;
         for (var i = 0; i < spec.Shots.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            progress?.Report(new MovieProgress(0, 0, $"Getting the files ready: {i + 1} of {spec.Shots.Count}"));
             var shot = spec.Shots[i];
             if (!items.TryGetValue(shot.MediaId, out var item))
             {
                 leftOut.Add($"a shot that is no longer in the library");
                 continue;
             }
+            var is360 = shot.IsVideo && Fisheye360.IsDualFisheye(item.RelPath);
+            progress?.Report(new MovieProgress(viewsDone, steps, is360
+                ? $"Following {Who(shot)} in the 360 video {item.FileName} ({viewsDone + 1} of {views})"
+                : $"Getting the files ready: {i + 1} of {spec.Shots.Count}"));
             try
             {
-                clips.Add(shot.IsVideo ? await VideoClipAsync(item, shot, ct) : await PhotoClipAsync(item, shot, clips.Count, workDir, ct));
+                clips.Add(is360
+                    ? await ViewClipAsync(item, shot, spec.Prepare360, workDir,
+                        text => progress?.Report(new MovieProgress(viewsDone, steps, $"{text} ({viewsDone + 1} of {views})")), ct)
+                    : shot.IsVideo ? await VideoClipAsync(item, shot, ct) : await PhotoClipAsync(item, shot, clips.Count, workDir, ct));
             }
             catch (Exception e) when (e is MovieException or IOException or RcloneException or MagickException or UnauthorizedAccessException)
             {
                 leftOut.Add($"{item.FileName} ({(e is MovieException ? e.Message : "it does not open")})");
             }
+            if (is360) viewsDone++;
         }
         if (clips.All(c => c.Title))
             throw new MovieException("None of the photos and videos could be opened: " + string.Join(", ", leftOut.Take(3)));
 
         // One file a shot, then the half second that fades out at the end.
-        var total = clips.Count + 2;
+        var total = views + clips.Count + 2;
         var files = new List<string>();
         for (var i = 0; i <= clips.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
             var prev = i > 0 ? clips[i - 1] : null;
             var cur = i < clips.Count ? clips[i] : null;
-            progress?.Report(new MovieProgress(i, total, cur == null ? "The end" : $"Shot {i + 1} of {clips.Count}: {cur.Name}"));
+            progress?.Report(new MovieProgress(views + i, total, cur == null ? "The end" : $"Shot {i + 1} of {clips.Count}: {cur.Name}"));
             var file = Path.Combine(workDir, $"shot_{i:D4}_{Hash(Encoding.UTF8.GetBytes($"{Look}|{prev?.Key}|{cur?.Key}"))}.mov");
             files.Add(file);
             if (File.Exists(file)) continue;
@@ -220,6 +234,79 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
             HasAudio = info.HasAudio, Hdr = info.IsHdr, Rotation = item.Rotation,
             Key = $"video:{item.Id}:{item.Size}:{item.Mtime}:{shot.StartMs}:{shot.EndMs}:{item.Rotation}", Name = item.FileName,
         };
+    }
+
+    /// <summary>Changed when the look of the views of 360 videos changes: views made before are made again.</summary>
+    private const string ViewLook = "1";
+
+    /// <summary>Who a view of a 360 video follows, by name.</summary>
+    private string Who(MovieShot shot)
+    {
+        var names = shot.PersonIds is { Count: > 0 } ids
+            ? people.ListPersons(includeHidden: true).Where(p => ids.Contains(p.Id)).Select(p => p.Name).ToList()
+            : [];
+        return names.Count > 0 ? string.Join(" and ", names) : "the people";
+    }
+
+    /// <summary>
+    /// A shot of a 360 video: the view that follows its person, made into a video of its own (Cut360) and then
+    /// treated like any other video. Read from the original when it is on this computer (sharpest), else from its
+    /// playing copy, else (asked to prepare) the original is downloaded first.
+    /// </summary>
+    private async Task<Clip> ViewClipAsync(MediaItem item, MovieShot shot, bool prepare, string workDir, Action<string> said, CancellationToken ct)
+    {
+        var frames = FramesOf(shot.EndMs - shot.StartMs);
+        var key = Hash(Encoding.UTF8.GetBytes(
+            $"{ViewLook}|{item.Id}:{item.Size}:{item.Mtime}:{shot.StartMs}:{frames}:{shot.Track}:{string.Join(',', shot.PersonIds ?? [])}"));
+        var file = Path.Combine(workDir, $"view360_{item.Id}_{shot.StartMs}_{key}.mp4");
+        if (!File.Exists(file))
+        {
+            Cut360.Source? source = null;
+            var original = await Task.Run(() => MediaFiles.LocalNow(item), ct);
+            if (original != null && File.Exists(original)) source = await Cut360.OriginalAsync(original, ct);
+            else if (Proxy360.Ready(item) is { } copy) source = await Cut360.CopyAsync(copy, ct);
+            else if (prepare && item.Remote != null)
+            {
+                var path = await MediaFiles.LocalPathAsync(item, ct, progress: new Said<Rclone.CopyProgress>(p =>
+                    said($"Downloading the 360 video {item.FileName}: {p.Text}")));
+                source = await Cut360.OriginalAsync(path, ct);
+            }
+            else if (item.Remote != null) throw new MovieException("the 360 video is not ready: it is only in the cloud");
+            if (source == null) throw new MovieException("the 360 video does not open");
+            var name = Who(shot);
+            var (ok, errors) = await Cut360.RenderAsync(source, shot.StartMs / 1000.0, Cameras(item, shot, frames), file,
+                new Said<double>(p => said($"Following {name} in the 360 video {item.FileName}: {p * 100:0} %")), ct);
+            if (!ok) throw new MovieException("its view could not be made: " + LastLine(errors));
+        }
+        var info = await FFmpeg.StreamInfoAsync(file, ct);
+        return new Clip
+        {
+            Source = file, StartSeconds = 0, Frames = frames, HasAudio = info?.HasAudio ?? false,
+            Key = "view:" + Path.GetFileName(file), Name = item.FileName,
+        };
+    }
+
+    /// <summary>
+    /// Where the view looks in each picture of a 360 shot: after the shot's person (their track; another track of
+    /// theirs when the analysis was made again), with the other named people near them in the picture too.
+    /// </summary>
+    private List<Camera> Cameras(MediaItem item, MovieShot shot, int frames)
+    {
+        var named = people.NamedTracks(item.Id);
+        var paths = people.TrackPaths(item.Id).Where(b => named.ContainsKey(b.Track)).GroupBy(b => b.Track)
+            .Where(g => g.Any(b => b.TimeMs >= shot.StartMs - 2000 && b.TimeMs <= shot.EndMs + 2000))
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var order = paths.Keys.ToList();
+        var lead = shot.Track is { } track && paths.ContainsKey(track) ? order.IndexOf(track)
+            : order.FindIndex(t => shot.PersonIds?.Contains(named[t]) == true);
+        var interval = PeopleAnalyzer.FrameIntervalMs(item.DurationMs ?? 0);
+        return Follow360.Path(order.Select(t => new Follow360.PersonPath(paths[t])).ToList(), shot.StartMs, frames, Fps, interval, lead);
+    }
+
+    /// <summary>Progress said on the thread that reports it.</summary>
+    private sealed class Said<T>(Action<T> say) : IProgress<T>
+    {
+        public void Report(T value) => say(value);
     }
 
     private async Task<Clip> PhotoClipAsync(MediaItem item, MovieShot shot, int number, string workDir, CancellationToken ct)

@@ -49,6 +49,10 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
     /// less: the choice spreads over a year, over the days of a trip, over one day, and over the videos.
     /// </summary>
     private const double VideoDecay = 0.7, HourDecay = 0.85, DayDecay = 0.6, MonthDecay = 0.85, YearDecay = 0.93;
+    /// <summary>The same person followed through the same 360 video again (another piece of a long run).</summary>
+    private const double TrackDecay = 0.6;
+    /// <summary>The same time of the same video again (another person followed in a 360 video): the same moment twice.</summary>
+    private const double SameTimeFactor = 0.25;
 
     public MemoriesPlan Build(MemoriesOptions o, int seed = 0)
     {
@@ -63,10 +67,19 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             PersonIds = o.Together ? persons : [],
             AnyPersonIds = o.Together ? [] : persons,
         });
-        // 360 pictures need the view that looks around: not in a show that plays by itself.
-        var flat = items.Where(i => !Fisheye360.IsDualFisheye(i.RelPath)).ToList();
+        // 360 photos need the view that looks around: not in Memories yet. A 360 video gets a view that follows the people.
+        var flat = items.Where(i => i.IsVideo || !Fisheye360.IsDualFisheye(i.RelPath)).ToList();
         var leftOut = items.Count - flat.Count;
         flat = OnePerFile(flat);
+        // A 360 video only in the cloud (without its playing copy) is downloaded whole for a video made of it: only
+        // when that was asked for.
+        var unready = 0;
+        if (!o.Prepare360)
+        {
+            var ready = flat.Where(i => !(i.IsVideo && Fisheye360.IsDualFisheye(i.RelPath)) || Ready360(i)).ToList();
+            unready = flat.Count - ready.Count;
+            flat = ready;
+        }
 
         var shots = new List<Shot>();
         var alike = 0;
@@ -86,7 +99,20 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             }
             shots.AddRange(photoShots);
         }
-        var videos = flat.Where(i => i.IsVideo).ToDictionary(i => i.Id);
+        var videos = flat.Where(i => i.IsVideo && !Fisheye360.IsDualFisheye(i.RelPath)).ToDictionary(i => i.Id);
+        var videos360 = flat.Where(i => i.IsVideo && Fisheye360.IsDualFisheye(i.RelPath)).ToDictionary(i => i.Id);
+        if (videos360.Count > 0)
+            foreach (var run in InterestingMoments.Runs360(repo.Db, persons.Count > 0 ? persons : null, videos360.Keys.ToHashSet()))
+            {
+                if (o.Together && !persons.All(p => p == run.PersonId || run.With.Contains(p))) continue;
+                // A long run gives several shots, each following the person for a while: the best of them are taken.
+                foreach (var (start, end) in Pieces(run.StartMs, run.EndMs, o.MomentSeconds * 1000))
+                    shots.Add(new Shot(videos360[run.MediaId], start, end, Run360Worth(run), ShotKind.Video)
+                    {
+                        Track = run.Track,
+                        PersonIds = [run.PersonId],
+                    });
+            }
         if (videos.Count > 0)
         {
             var found = InterestingMoments.Find(repo.Db, persons.Count > 0 ? persons : null, videos.Keys.ToHashSet());
@@ -110,7 +136,71 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         }
 
         var chosen = Choose(shots, o, seed);
-        return new MemoriesPlan(chosen, chosen.Sum(s => (long)s.LengthMs), leftOut, alike);
+        return new MemoriesPlan(chosen, chosen.Sum(s => (long)s.LengthMs), leftOut, alike, unready);
+    }
+
+    /// <summary>A 360 video can be cut now: its original is on this computer, or its playing copy.</summary>
+    private static bool Ready360(MediaItem item) =>
+        Cloud.MediaFiles.LocalNow(item) is { } path && File.Exists(path) || Proxy360.Ready(item) != null;
+
+    /// <summary>
+    /// A person in a 360 video: worth a little less than a moment of a video made of them (the camera was not
+    /// pointed at them), more the bigger they are; the one holding the camera (big all the time) is not worth more.
+    /// </summary>
+    internal static double Run360Worth(InterestingMoments.Run360 run)
+    {
+        var seconds = Math.Clamp(run.LengthMs / 1000.0, 1, 30);
+        var worth = 0.45 + 0.4 * Math.Min(1, run.Score / seconds);
+        // Over a third of the sphere's height all the time: the one with the camera on a stick. The others first.
+        return run.Height >= HolderHeight ? worth * 0.8 : worth;
+    }
+
+    /// <summary>A person this tall in a 360 video (on average) is the one holding the camera.</summary>
+    private const double HolderHeight = 0.3;
+
+    /// <summary>
+    /// Each second of a video once: of shots that show the same seconds (two people followed through the same part
+    /// of a 360 video), the one most worth keeps them, and the other keeps only its own seconds when they are
+    /// enough for a shot. In time order.
+    /// </summary>
+    internal static List<Shot> OnePerMoment(List<Shot> shots)
+    {
+        const int least = 3000;
+        var kept = new List<Shot>();
+        foreach (var video in shots.Where(s => s.IsVideo).GroupBy(s => s.Item.Id))
+        {
+            var taken = new List<Shot>();
+            foreach (var shot in video.OrderByDescending(s => s.Worth).ThenBy(s => s.StartMs))
+            {
+                // The longest part of it no other shot shows.
+                var free = new List<(int Start, int End)> { (shot.StartMs, shot.EndMs) };
+                foreach (var t in taken)
+                    free = free.SelectMany(f => t.EndMs <= f.Start || t.StartMs >= f.End ? [f]
+                        : new[] { (f.Start, Math.Min(f.End, t.StartMs)), (Math.Max(f.Start, t.EndMs), f.End) }.Where(p => p.Item2 > p.Item1)).ToList();
+                var longest = free.OrderByDescending(f => f.End - f.Start).FirstOrDefault();
+                if (longest.End - longest.Start >= Math.Min(least, shot.LengthMs))
+                    taken.Add(longest == (shot.StartMs, shot.EndMs) ? shot : shot with { StartMs = longest.Start, EndMs = longest.End });
+            }
+            kept.AddRange(taken);
+        }
+        return shots.Where(s => !s.IsVideo).Concat(kept)
+            .OrderBy(s => s.Item.TakenAt).ThenBy(s => s.Item.Id).ThenBy(s => s.StartMs).ToList();
+    }
+
+    /// <summary>
+    /// The pieces of a long run: one when it is short enough, otherwise one after another, each as long as a moment
+    /// may be (the rest at the end too when it is not too short).
+    /// </summary>
+    internal static List<(int Start, int End)> Pieces(int start, int end, int maxMs)
+    {
+        if (maxMs <= 0 || end - start <= maxMs) return [(start, end)];
+        var pieces = new List<(int, int)>();
+        for (var from = start; from < end; from += maxMs)
+        {
+            var to = Math.Min(end, from + maxMs);
+            if (to - from >= Math.Min(4000, maxMs / 2) || pieces.Count == 0) pieces.Add((from, to));
+        }
+        return pieces;
     }
 
     private static long Ms(int year) => new DateTimeOffset(year, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
@@ -206,7 +296,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
     /// <summary>What fits the asked length, in the asked order.</summary>
     internal static List<Shot> Choose(IReadOnlyList<Shot> all, MemoriesOptions o, int seed)
     {
-        var inTime = all.OrderBy(s => s.Item.TakenAt).ThenBy(s => s.Item.Id).ThenBy(s => s.StartMs).ToList();
+        var inTime = OnePerMoment(all.OrderBy(s => s.Item.TakenAt).ThenBy(s => s.Item.Id).ThenBy(s => s.StartMs).ToList());
         var chosen = o.Length switch
         {
             MemoriesLength.PerYear => inTime.GroupBy(s => s.Item.Taken.Year).SelectMany(year => Fill(year.ToList(), o.PerYearMinutes * 60_000L)).ToList(),
@@ -237,6 +327,8 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         if (shots.Sum(s => (long)s.LengthMs) <= budgetMs) return shots;
         var n = shots.Count;
         var video = new int[n];
+        var track = new int[n];
+        var tracks = new Dictionary<long, int>();
         var hour = new int[n];
         var day = new int[n];
         var month = new int[n];
@@ -250,12 +342,14 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         {
             var taken = shots[i].Item.Taken;
             video[i] = Index(videos, shots[i].Item.Id);
+            track[i] = shots[i].Track is { } t ? Index(tracks, t) : -1;
             hour[i] = Index(hours, (taken.Year * 400L + taken.DayOfYear) * 24 + taken.Hour);
             day[i] = Index(days, taken.Year * 400 + taken.DayOfYear);
             month[i] = Index(months, taken.Year * 12 + taken.Month);
             year[i] = Index(years, taken.Year);
         }
         var videoFactor = Enumerable.Repeat(1.0, videos.Count).ToArray();
+        var trackFactor = Enumerable.Repeat(1.0, tracks.Count).ToArray();
         var hourFactor = Enumerable.Repeat(1.0, hours.Count).ToArray();
         var dayFactor = Enumerable.Repeat(1.0, days.Count).ToArray();
         var monthFactor = Enumerable.Repeat(1.0, months.Count).ToArray();
@@ -269,19 +363,31 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             for (var i = 0; i < n; i++)
             {
                 if (picked[i] || shots[i].LengthMs > left) continue;
-                var value = shots[i].Worth * videoFactor[video[i]] * hourFactor[hour[i]] * dayFactor[day[i]] * monthFactor[month[i]] * yearFactor[year[i]];
+                var value = shots[i].Worth * videoFactor[video[i]] * hourFactor[hour[i]] * dayFactor[day[i]] * monthFactor[month[i]] * yearFactor[year[i]] *
+                            (track[i] >= 0 ? trackFactor[track[i]] : 1) * (SeenAlready(i) ? SameTimeFactor : 1);
                 if (value > bestValue) (best, bestValue) = (i, value);
             }
             if (best < 0) break;
             picked[best] = true;
             left -= shots[best].LengthMs;
             videoFactor[video[best]] *= VideoDecay;
+            if (track[best] >= 0) trackFactor[track[best]] *= TrackDecay;
             hourFactor[hour[best]] *= HourDecay;
             dayFactor[day[best]] *= DayDecay;
             monthFactor[month[best]] *= MonthDecay;
             yearFactor[year[best]] *= YearDecay;
         }
         return shots.Where((_, i) => picked[i]).ToList();
+
+        // Half of it or more is a time of the same video that is taken already.
+        bool SeenAlready(int i)
+        {
+            for (var k = 0; k < n; k++)
+                if (picked[k] && k != i && video[k] == video[i] &&
+                    Math.Min(shots[k].EndMs, shots[i].EndMs) - Math.Max(shots[k].StartMs, shots[i].StartMs) >= shots[i].LengthMs / 2)
+                    return true;
+            return false;
+        }
 
         static int Index(Dictionary<long, int> known, long key)
         {

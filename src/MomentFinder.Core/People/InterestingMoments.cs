@@ -36,6 +36,12 @@ public static class InterestingMoments
     /// <summary>Another named person in the same moment adds this part of their own worth.</summary>
     private const double OthersWeight = 0.3;
 
+    /// <summary>
+    /// In a 360 video a person is a small part of the whole sphere (a skier 15 m away is 0.04 of its height) and the
+    /// view can be turned and zoomed to them: seen at this size is enough, and this size counts fully.
+    /// </summary>
+    public const double BigHeight360 = 0.035, FullHeight360 = 0.2;
+
     private sealed class Row
     {
         public long MediaId { get; init; }
@@ -47,6 +53,7 @@ public static class InterestingMoments
         public string? QuickHash { get; init; }
         public long Size { get; init; }
         public bool Local { get; init; }
+        public string RelPath { get; init; } = "";
     }
 
     /// <summary>The videos with at least one moment, the best first.</summary>
@@ -61,6 +68,75 @@ public static class InterestingMoments
     /// </summary>
     public static List<VideoInterest> Find(Database db, IReadOnlyCollection<long>? personIds, IReadOnlyCollection<long>? mediaIds)
     {
+        var rows = Paths(db, personIds, mediaIds);
+        var result = new List<(VideoInterest Video, Row First)>();
+        foreach (var video in rows.GroupBy(r => r.MediaId))
+        {
+            var interval = PeopleAnalyzer.FrameIntervalMs(video.First().DurationMs);
+            var runs = video.GroupBy(r => r.Track).SelectMany(t => Runs(t.ToList(), interval)).ToList();
+            var moments = Merge(runs, video.First().DurationMs);
+            if (moments.Count > 0) result.Add((new VideoInterest(video.Key, moments.Sum(m => m.Score), moments), video.First()));
+        }
+        return result
+            .GroupBy(v => v.First.QuickHash is { } hash ? $"{hash}/{v.First.Size}" : $"id/{v.Video.MediaId}")
+            .Select(g => g.OrderByDescending(v => v.First.Local).ThenBy(v => v.Video.MediaId).First().Video)
+            .OrderByDescending(v => v.Score).ToList();
+    }
+
+    /// <summary>
+    /// A person followed through a 360 video: one of their tracks while they are seen (at any distance: the view
+    /// turns and zooms to them), and the other named people seen at the same time (With).
+    /// </summary>
+    /// <param name="Height">How tall the person is on average (part of the sphere's height): the one holding the camera is very tall.</param>
+    public sealed record Run360(long MediaId, long Track, long PersonId, int StartMs, int EndMs, double Score, IReadOnlyList<long> With, double Height)
+    {
+        public int LengthMs => EndMs - StartMs;
+    }
+
+    /// <summary>
+    /// The runs of named people in 360 videos, each person by themself (a view follows one person; the others come
+    /// into the picture when they are near). When the matching put one person on two tracks at once, the better
+    /// seen one is kept.
+    /// </summary>
+    public static List<Run360> Runs360(Database db, IReadOnlyCollection<long>? personIds, IReadOnlyCollection<long> mediaIds)
+    {
+        var result = new List<Run360>();
+        foreach (var video in Paths(db, null, mediaIds).GroupBy(r => r.MediaId))
+        {
+            var interval = PeopleAnalyzer.FrameIntervalMs(video.First().DurationMs);
+            var runs = new List<(long Track, Moment Run)>();
+            var heights = new Dictionary<(long, int), double>();
+            foreach (var track in video.GroupBy(r => r.Track))
+            {
+                var path = track.Select(r => (TimeMs: (int)r.TimeMs, r.H)).ToList();
+                foreach (var run in Runs(path, interval, track.First().PersonId, BigHeight360, FullHeight360))
+                {
+                    runs.Add((track.Key, run));
+                    heights[(track.Key, run.StartMs)] = path.Where(p => p.TimeMs >= run.StartMs && p.TimeMs <= run.EndMs).Select(p => p.H).DefaultIfEmpty(0).Average();
+                }
+            }
+            var kept = new List<(long Track, Moment Run)>();
+            foreach (var r in runs.OrderByDescending(r => r.Run.Score))
+                if (!kept.Any(k => k.Run.PersonIds[0] == r.Run.PersonIds[0] && Overlap(k.Run, r.Run) > 0.5 * Math.Min(Length(k.Run), Length(r.Run))))
+                    kept.Add(r);
+            foreach (var (track, run) in kept.OrderBy(k => k.Run.StartMs))
+            {
+                var person = run.PersonIds[0];
+                if (personIds != null && !personIds.Contains(person)) continue;
+                var with = kept.Where(k => k.Run.PersonIds[0] != person && Overlap(k.Run, run) > 0.5 * Length(run))
+                    .Select(k => k.Run.PersonIds[0]).Distinct().ToList();
+                result.Add(new Run360(video.Key, track, person, run.StartMs, run.EndMs, run.Score, with, heights[(track, run.StartMs)]));
+            }
+        }
+        return result;
+
+        static int Length(Moment m) => m.EndMs - m.StartMs;
+        static int Overlap(Moment a, Moment b) => Math.Max(0, Math.Min(a.EndMs, b.EndMs) - Math.Max(a.StartMs, b.StartMs));
+    }
+
+    /// <summary>The paths of the tracks of named people in the videos (of these people; null: of everybody named).</summary>
+    private static List<Row> Paths(Database db, IReadOnlyCollection<long>? personIds, IReadOnlyCollection<long>? mediaIds)
+    {
         if (personIds is { Count: 0 } || mediaIds is { Count: 0 }) return [];
         var inSql = mediaIds is { Count: <= MaxInList };
         var p = new DynamicParameters();
@@ -73,7 +149,7 @@ public static class InterestingMoments
             rows = c.Query<Row>($"""
                 SELECT tb.media_id AS MediaId, tb.track AS Track, tb.time_ms AS TimeMs, tb.h AS H,
                        nt.person_id AS PersonId, COALESCE(m.duration_ms, 0) AS DurationMs,
-                       m.quick_hash AS QuickHash, m.size AS Size, s.kind='local' AS Local
+                       m.quick_hash AS QuickHash, m.size AS Size, s.kind='local' AS Local, m.rel_path AS RelPath
                 FROM track_box tb
                 JOIN (SELECT d.track, MIN(d.person_id) AS person_id FROM detection d
                       JOIN person p ON p.id=d.person_id AND p.hidden=0
@@ -89,27 +165,17 @@ public static class InterestingMoments
             var wanted = mediaIds as IReadOnlySet<long> ?? mediaIds.ToHashSet();
             rows.RemoveAll(r => !wanted.Contains(r.MediaId));
         }
-        var result = new List<(VideoInterest Video, Row First)>();
-        foreach (var video in rows.GroupBy(r => r.MediaId))
-        {
-            var interval = PeopleAnalyzer.FrameIntervalMs(video.First().DurationMs);
-            var runs = video.GroupBy(r => r.Track).SelectMany(t => Runs(t.ToList(), interval)).ToList();
-            var moments = Merge(runs, video.First().DurationMs);
-            if (moments.Count > 0) result.Add((new VideoInterest(video.Key, moments.Sum(m => m.Score), moments), video.First()));
-        }
-        return result
-            .GroupBy(v => v.First.QuickHash is { } hash ? $"{hash}/{v.First.Size}" : $"id/{v.Video.MediaId}")
-            .Select(g => g.OrderByDescending(v => v.First.Local).ThenBy(v => v.Video.MediaId).First().Video)
-            .OrderByDescending(v => v.Score).ToList();
+        return rows;
     }
 
     /// <summary>The parts of one person's path where they are big, without a gap, long enough.</summary>
-    internal static IEnumerable<Moment> Runs(IReadOnlyList<(int TimeMs, double H)> path, int intervalMs, long personId)
+    internal static IEnumerable<Moment> Runs(IReadOnlyList<(int TimeMs, double H)> path, int intervalMs, long personId,
+        double bigHeight = BigHeight, double fullHeight = FullHeight)
     {
         // One smaller look between two big ones does not break a moment (a skier crouching in a turn).
-        var bigAt = path.Select(p => p.H >= BigHeight).ToArray();
+        var bigAt = path.Select(p => p.H >= bigHeight).ToArray();
         for (var i = 1; i < bigAt.Length - 1; i++)
-            if (!bigAt[i] && bigAt[i - 1] && path[i + 1].H >= BigHeight) bigAt[i] = true;
+            if (!bigAt[i] && bigAt[i - 1] && path[i + 1].H >= bigHeight) bigAt[i] = true;
         var start = -1;
         for (var i = 0; i <= path.Count; i++)
         {
@@ -124,7 +190,7 @@ public static class InterestingMoments
                 var to = path[i - 1].TimeMs + intervalMs / 2;
                 if (to - from >= MinMs)
                 {
-                    var size = path.Skip(start).Take(i - start).Average(p => Math.Min(1, p.H / FullHeight));
+                    var size = path.Skip(start).Take(i - start).Average(p => Math.Min(1, p.H / fullHeight));
                     yield return new Moment(Math.Max(0, from), to, Math.Min(MaxSeconds, (to - from) / 1000.0) * size, [personId]);
                 }
             }

@@ -328,6 +328,17 @@ public sealed class PeopleRepository
             .Select(r => new TrackBox(r.Track, (int)r.TimeMs, (float)r.X, (float)r.Y, (float)r.W, (float)r.H)).ToList();
     }
 
+    /// <summary>The tracks of a video that have a name (a named person who is not hidden), with who it is.</summary>
+    public Dictionary<long, long> NamedTracks(long mediaId)
+    {
+        using var c = _db.Open();
+        return c.Query<(long Track, long PersonId)>("""
+                SELECT d.track, MIN(d.person_id) FROM detection d JOIN person p ON p.id=d.person_id AND p.hidden=0
+                WHERE d.media_id=@mediaId AND d.track IS NOT NULL GROUP BY d.track
+                """, new { mediaId })
+            .ToDictionary(r => r.Track, r => r.PersonId);
+    }
+
     /// <summary>Who is on which item (named, not hidden people), for grouping by person.</summary>
     public Dictionary<long, List<long>> PersonsByMedia()
     {

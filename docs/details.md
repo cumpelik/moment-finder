@@ -76,11 +76,21 @@ The show never stops to load: the next shot is prepared behind the one on screen
 its first picture, silent) and the two change places with a short fade. A file that is not here from the cloud
 when its turn comes lets another shot play in its place and comes right after it; one that is late twice is
 left out, and the page says which ones were. A cloud that does not answer at all for a while (its gate did
-not start) leaves the shots where they are: the show waits and says so, then goes on. 360 photos and videos
-are not in the show.
+not start) leaves the shots where they are: the show waits and says so, then goes on. 360 photos are not in
+Memories; the views of 360 videos (below) are only in a video you make, the show skips them.
 
 Music from the folder chosen on the page plays under the show too (a switch on the page and in the show's
 bar, the key M): the pieces in a new order each time, quieter while a video plays.
+
+**360 videos** in Memories get a view that follows the people, as a camera operator would: turned to the
+person, close enough that they are about half of the picture's height, wider while others are near them, never
+jerky. Each named person seen in a 360 video is a shot of its own (a long ride gives several pieces, the best
+are taken), and the same seconds of a video are not taken twice for two people. The view is made from the
+original's two lenses at their full size (sharp when zoomed in, leveled by the camera's motion sensors), or
+from the playing copy when the original is not on this computer. A 360 video that is only in the cloud is
+taken when "Prepare the others too" is chosen: a video made of it downloads it first (gigabytes each).
+Making a view takes a while (the original is two 4K videos): about three to six times its length on a
+processor, less with a graphics card that decodes HEVC.
 
 **Make a video** turns what the page shows into a file (MP4, 1920 x 1080, H.264 and AAC: it plays on a phone
 and a television). Photos zoom slowly, towards the person you named on them; shots fade into each other for

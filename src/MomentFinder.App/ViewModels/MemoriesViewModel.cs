@@ -32,11 +32,17 @@ public sealed class ShotTile(Shot shot)
     /// </summary>
     public TileViewModel Tile { get; } = new(shot.Item, shot.IsVideo && shot.Item.Remote == null ? shot.StartMs + Math.Min(1000, shot.LengthMs / 2) : 0);
     public bool IsVideo => Shot.IsVideo;
+    /// <summary>A view of a 360 video that follows somebody: made only into a video (Make a video), the show skips it.</summary>
+    public bool Is360 => Shot.Is360;
     public string When => Shot.Item.Taken.ToString("d. M. yyyy");
-    public string Length => Format.Duration(Shot.LengthMs);
+    /// <summary>How long it plays; a video also says how long it is, so a cut of a long video does not look like all of it.</summary>
+    public string Length => Shot.IsVideo && Shot.Item.DurationMs is { } whole && whole > Shot.LengthMs + 500
+        ? $"{Format.Duration(Shot.LengthMs)} of {Format.Duration(whole)}"
+        : Format.Duration(Shot.LengthMs);
     public string ToolTip => Shot.IsVideo
-        ? $"{Shot.Item.FileName}\n{Shot.Item.Taken:d. M. yyyy H:mm}\nPlays {Format.Duration(Shot.StartMs)} to {Format.Duration(Shot.EndMs)} of the video"
-        : $"{Shot.Item.FileName}\n{Shot.Item.Taken:d. M. yyyy H:mm}";
+        ? $"{Shot.Item.FileName}\n{Shot.Item.Taken:d. M. yyyy H:mm}\nPlays {Format.Duration(Shot.StartMs)} to {Format.Duration(Shot.EndMs)}" +
+          (Shot.Item.DurationMs is { } ms ? $" of the {Format.Duration(ms)} video" : " of the video")
+        : $"{Shot.Item.FileName}\n{Shot.Item.Taken:d. M. yyyy H:mm}\nShown for {Format.Duration(Shot.LengthMs)}";
 }
 
 /// <summary>
@@ -270,6 +276,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         TotalMinutes = Math.Max(1, TotalMinutes),
         PhotoSeconds = Math.Max(1, PhotoSeconds),
         MomentSeconds = Math.Max(3, MomentSeconds),
+        Prepare360 = Prepare360,
     };
 
     /// <summary>A choice changed: remembered, and the proposal follows in a moment.</summary>
@@ -300,12 +307,14 @@ public sealed partial class MemoriesViewModel : ObservableObject
         if (version != _version) return;
         Working = false;
         _leftOut360 = plan.LeftOut360;
+        _unready360 = plan.Unready360;
         _leftOutAlike = plan.LeftOutAlike;
         Shots = new ObservableCollection<ShotTile>(plan.Shots.Where(s => !_removed.Contains((s.Item.Id, s.StartMs))).Select(s => new ShotTile(s)));
         Summarize();
     }
 
     private int _leftOut360;
+    private int _unready360;
     private int _leftOutAlike;
 
     /// <summary>What the shots shown come to, or why there are none.</summary>
@@ -321,7 +330,10 @@ public sealed partial class MemoriesViewModel : ObservableObject
         if (moments > 0) parts.Add(Format.Count(moments, "video moment", "video moments"));
         var notes = new List<string>();
         if (_leftOutAlike > 0) notes.Add($"of photos of the same view the best one: {Format.Count(_leftOutAlike, "look-alike", "look-alikes")} left out");
-        if (_leftOut360 > 0) notes.Add($"{Format.Count(_leftOut360, "360 item", "360 items")} left out: they need looking around");
+        if (_leftOut360 > 0) notes.Add($"{Format.Count(_leftOut360, "360 photo", "360 photos")} left out");
+        if (_unready360 > 0) notes.Add($"{Format.Count(_unready360, "360 video is", "360 videos are")} not ready, only in the cloud");
+        var views = shots.Count(s => s.Is360);
+        if (views > 0) notes.Add($"{views} from 360 videos only in Make a video");
         Summary = shots.Count == 0 ? "" : $"{string.Join(" and ", parts)}, {Format.Span(TimeSpan.FromMilliseconds(shots.Sum(s => (long)s.LengthMs)))}" +
             (notes.Count > 0 ? $"  ({string.Join("; ", notes)})" : "");
         EmptyText = shots.Count > 0 ? ""
@@ -362,9 +374,23 @@ public sealed partial class MemoriesViewModel : ObservableObject
     [RelayCommand]
     private void Play()
     {
-        LeftOutText = "";
-        if (Shots.Count > 0) PlayRequested?.Invoke(Shots.Select(t => t.Shot).ToList());
+        // The views of 360 videos are made when a video is made of them (minutes each): the show plays the rest.
+        var shots = Shots.Select(t => t.Shot).Where(s => !s.Is360).ToList();
+        LeftOutText = shots.Count == 0 && Shots.Count > 0
+            ? "The views of 360 videos are only in a video you make: Make a video."
+            : "";
+        if (shots.Count > 0) PlayRequested?.Invoke(shots);
     }
+
+    // ---- 360 videos ----
+
+    /// <summary>
+    /// 360 videos that are not ready (only in the cloud, no playing copy on this computer) are taken too: a video
+    /// made of them downloads them first (gigabytes, slow). Off: only the ready ones.
+    /// </summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ReadyOnly360))] private bool _prepare360;
+    public bool ReadyOnly360 { get => !Prepare360; set { if (value) Prepare360 = false; } }
+    partial void OnPrepare360Changed(bool value) => Changed();
 
     // ---- making a video of it ----
 
@@ -450,7 +476,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         var file = Path.Combine(MoviesFolder, name + ".mp4");
         for (var n = 2; File.Exists(file) || Movies.Rows.Any(r => r.Open && r.OutFile == file); n++)
             file = Path.Combine(MoviesFolder, $"{name} ({n}).mp4");
-        var spec = MovieSpec.Of(shots) with { Title = title, MusicFolder = HasMusic ? MusicFolder : null, Seed = Environment.TickCount };
+        var spec = MovieSpec.Of(shots) with { Title = title, MusicFolder = HasMusic ? MusicFolder : null, Seed = Environment.TickCount, Prepare360 = Prepare360 };
         var work = _host.Movies.NewWorkDir();
         if (title.Length > 0)
             try
@@ -494,6 +520,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         TotalMinutes = o.TotalMinutes;
         PhotoSeconds = o.PhotoSeconds;
         MomentSeconds = o.MomentSeconds;
+        Prepare360 = o.Prepare360;
         _savedPlace = (o.SourceId, o.Folder ?? "");
         _savedYears = (o.FromYear, o.ToYear);
         _setting = false;

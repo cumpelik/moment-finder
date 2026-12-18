@@ -56,7 +56,7 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
           bucket export <name> <folder> [--no-numbers]
           memories [--person <name>]... [--together] [--source <id>] [--folder <folder>] [--years <from>-<to>]
                    [--photos | --videos] [--newest | --shuffle] [--per-year <min> | --total <min>]
-                   [--photo-seconds <n>] [--moment-seconds <n>] [--movie <file.mp4> [--music <folder>]]
+                   [--photo-seconds <n>] [--moment-seconds <n>] [--prepare-360] [--movie <file.mp4> [--music <folder>]]
                                            what Memories plays: the photos and video moments of people, a place and years;
                                            with --movie they are made into a video file (music from the folder under it)
         """);
@@ -579,6 +579,7 @@ async Task<int> MemoriesCommand(string[] a)
                 case "--moment-seconds": o = o with { MomentSeconds = Number() }; break;
                 case "--movie": movie = Path.GetFullPath(Value()); break;
                 case "--music": music = Path.GetFullPath(Value()); break;
+                case "--prepare-360": o = o with { Prepare360 = true }; break;
                 default: return Fail($"Unknown option: {a[i]}");
             }
         }
@@ -593,16 +594,19 @@ async Task<int> MemoriesCommand(string[] a)
     var plan = new MemoriesBuilder(host.Repo, host.People, host.SceneIndex).Build(o with { PersonIds = persons }, Environment.TickCount);
     foreach (var shot in plan.Shots)
         Console.WriteLine(shot.IsVideo
-            ? $"{shot.Item.Taken:yyyy-MM-dd HH:mm}  {shot.Worth:0.00}  {shot.Item.RelPath}  {TimeSpan.FromMilliseconds(shot.StartMs):mm\\:ss} to {TimeSpan.FromMilliseconds(shot.EndMs):mm\\:ss}"
+            ? $"{shot.Item.Taken:yyyy-MM-dd HH:mm}  {shot.Worth:0.00}  {shot.Item.RelPath}  {TimeSpan.FromMilliseconds(shot.StartMs):mm\\:ss} to {TimeSpan.FromMilliseconds(shot.EndMs):mm\\:ss}" +
+              (shot.Is360 ? $"  360, following {string.Join(", ", shot.PersonIds.Select(id => host.People.ListPersons(true).FirstOrDefault(p => p.Id == id)?.Name))}" : "")
             : $"{shot.Item.Taken:yyyy-MM-dd HH:mm}  {shot.Worth:0.00}  {shot.Item.RelPath}");
     Console.WriteLine($"{plan.Shots.Count(s => !s.IsVideo)} photos and {plan.Shots.Count(s => s.IsVideo)} video moments, {TimeSpan.FromMilliseconds(plan.TotalMs):h\\:mm\\:ss}" +
         (plan.LeftOut360 > 0 ? $" ({plan.LeftOut360} in 360 left out)" : "") +
-        (plan.LeftOutAlike > 0 ? $" ({plan.LeftOutAlike} look-alike photos left out)" : ""));
+        (plan.LeftOutAlike > 0 ? $" ({plan.LeftOutAlike} look-alike photos left out)" : "") +
+        (plan.Unready360 > 0 ? $" ({plan.Unready360} 360 videos not ready: only in the cloud, --prepare-360 takes them)" : ""));
     if (movie == null) return 0;
 
     if (plan.Shots.Count == 0) return Fail("Nothing to make a video of");
     var sw = Stopwatch.StartNew();
-    var job = host.Movies.Add(Path.GetFileNameWithoutExtension(movie), MovieSpec.Of(plan.Shots) with { MusicFolder = music, Seed = Environment.TickCount }, movie);
+    var job = host.Movies.Add(Path.GetFileNameWithoutExtension(movie),
+        MovieSpec.Of(plan.Shots) with { MusicFolder = music, Seed = Environment.TickCount, Prepare360 = o.Prepare360 }, movie);
     var said = "";
     await host.Movies.RunAsync(job, ct, new Progress<MovieProgress>(p =>
     {

@@ -30,12 +30,31 @@ public static class Proxy360
         return Path.Combine(Dir, $"{item.Id}_{info.Length}_{info.LastWriteTimeUtc.Ticks}_e2.mp4");
     }
 
-    /// <summary>The copy if it is there already.</summary>
+    /// <summary>
+    /// The copy if it is there already. Also when the original is not on this computer now (a video of a cloud folder
+    /// let go from the cache after its copy was made): found by the item and its size.
+    /// </summary>
     public static string? Ready(MediaItem item)
     {
-        if (PathOf(item) is not { } path || !File.Exists(path)) return null;
+        var path = PathOf(item) is { } exact && File.Exists(exact) ? exact : Made(item);
+        if (path == null) return null;
         try { File.SetLastAccessTimeUtc(path, DateTime.UtcNow); } catch (IOException) { }
         return path;
+    }
+
+    /// <summary>A copy made of this item earlier, whatever the time of its original then (a fetched file gets a new one when it is used).</summary>
+    private static string? Made(MediaItem item)
+    {
+        try
+        {
+            return Dir != null && Directory.Exists(Dir)
+                ? Directory.EnumerateFiles(Dir, $"{item.Id}_{item.Size}_*_e2.mp4").FirstOrDefault()
+                : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>A copy started or ended (made, stopped, failed): what the thumbnails say about it may have changed.</summary>
@@ -44,8 +63,8 @@ public static class Proxy360
     /// <summary>For the thumbnail's badge: null no copy yet, false being made now, true ready to play smoothly.</summary>
     public static bool? State(MediaItem item)
     {
-        if (PathOf(item) is not { } path) return null;
-        if (File.Exists(path)) return true;
+        if (PathOf(item) is not { } path) return Made(item) != null ? true : null;
+        if (File.Exists(path) || Made(item) != null) return true;
         lock (Running) return Running.ContainsKey(path) ? false : null;
     }
 

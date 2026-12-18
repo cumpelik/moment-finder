@@ -251,6 +251,75 @@ public class MemoriesTests
     }
 
     [Fact]
+    public void ALongRunIsCutIntoPieces()
+    {
+        Assert.Equal([(0, 8000)], MemoriesBuilder.Pieces(0, 8000, 12000));
+        Assert.Equal([(0, 12000), (12000, 24000), (24000, 30000)], MemoriesBuilder.Pieces(0, 30000, 12000));
+        // A rest too short for a shot is left.
+        Assert.Equal([(0, 12000), (12000, 24000)], MemoriesBuilder.Pieces(0, 26000, 12000));
+    }
+
+    [Fact]
+    public void TheSameTimeOfAVideoIsNotTakenTwice()
+    {
+        var video = new MediaItem { Id = 1, Kind = MediaKind.Video, TakenAt = At(2020, 1, 1), RelPath = "a.insv" };
+        var other = new MediaItem { Id = 2, Kind = MediaKind.Video, TakenAt = At(2020, 1, 1) + 60_000, RelPath = "b.insv" };
+        // Two people followed through the same seconds, and somebody in another video, a little less worth.
+        var shots = new List<Shot>
+        {
+            new(video, 0, 10_000, 0.9, ShotKind.Video) { Track = 1 }, new(video, 0, 10_000, 0.9, ShotKind.Video) { Track = 2 },
+            new(other, 0, 10_000, 0.6, ShotKind.Video) { Track = 3 },
+        };
+        // Everything fits, and still the same seconds are there once (the one more worth, Track 1 here: the first).
+        var chosen = MemoriesBuilder.Choose(shots, new MemoriesOptions { Length = MemoriesLength.InTotal, TotalMinutes = 1 }, 0);
+        Assert.Equal([1L, 3L], chosen.Select(s => s.Track!.Value));
+        // A shot that shows partly the same seconds keeps only its own ones.
+        var later = new Shot(video, 6000, 16_000, 0.5, ShotKind.Video) { Track = 4 };
+        var trimmed = MemoriesBuilder.OnePerMoment([shots[0], later]);
+        Assert.Equal((10_000, 16_000), (trimmed[1].StartMs, trimmed[1].EndMs));
+        var two = MemoriesBuilder.Fill(shots, 20_000);
+        Assert.Equal([1L, 2L], two.Select(s => s.Item.Id).Order());
+    }
+
+    [Fact]
+    public void A360VideoOnlyInTheCloudIsTakenOnlyWhenAskedToPrepareIt()
+    {
+        using var p = new People();
+        var cloud = p.Lib.Repo.AddSource(SourceKinds.Cloud, Path.Combine(p.Lib.Root, "cache"), "Store", "nowhere:bucket");
+        long Video360(long source, string name)
+        {
+            using var c = p.Lib.Db.Open();
+            var id = c.ExecuteScalar<long>("""
+                INSERT INTO media(source_id, rel_path, kind, size, mtime, taken_at, duration_ms) VALUES(@source, @name, 2, 1, 1, @at, 60000) RETURNING id
+                """, new { source, name, at = At(2024, 2, 1) });
+            var track = c.ExecuteScalar<long>("""
+                INSERT INTO detection(media_id, time_ms, kind, x, y, w, h, score, quality, embedding, person_id) VALUES(@id, 5000, 2, 0.5, 0.4, 0.03, 0.08, 1, 1, x'00', @eva) RETURNING id
+                """, new { id, eva = p.Eva });
+            c.Execute("UPDATE detection SET track=@track WHERE id=@track", new { track });
+            for (var t = 5000; t <= 15000; t += 1000)
+                c.Execute("INSERT INTO track_box(media_id, track, time_ms, x, y, w, h) VALUES(@id, @track, @t, 0.5, 0.4, 0.03, 0.08)", new { id, track, t });
+            return id;
+        }
+        var here = Video360(p.Source.Id, "VID_here.insv");
+        File.WriteAllText(Path.Combine(p.Lib.MediaDir, "VID_here.insv"), "");
+        var away = Video360(cloud.Id, "VID_away.insv");
+        p.Photo("IMG_round.insp", At(2024, 2, 1), p.Eva);
+
+        var plan = p.Builder.Build(new MemoriesOptions { PersonIds = [p.Eva], MomentSeconds = 30 });
+        var shot = Assert.Single(plan.Shots);
+        Assert.Equal(here, shot.Item.Id);
+        Assert.True(shot.Is360);
+        Assert.NotNull(shot.Track);
+        // Seen far away (8 % of the height): in a 360 video the view zooms to her.
+        Assert.InRange(shot.LengthMs, 9000, 12000);
+        Assert.Equal((1, 1), (plan.Unready360, plan.LeftOut360));
+
+        var all = p.Builder.Build(new MemoriesOptions { PersonIds = [p.Eva], MomentSeconds = 30, Prepare360 = true });
+        Assert.Equal([here, away], all.Shots.Select(s => s.Item.Id).Order());
+        Assert.Equal(0, all.Unready360);
+    }
+
+    [Fact]
     public void AFileInTheLibraryTwiceShowsOnceAnd360IsLeftOut()
     {
         using var p = new People();
