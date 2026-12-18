@@ -268,6 +268,9 @@ public sealed partial class MemoriesViewModel : ObservableObject
 
     [ObservableProperty] private ObservableCollection<ShotTile> _shots = [];
     [ObservableProperty] private string _summary = "";
+    /// <summary>What was left out or cannot be shown yet, and why.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasNotes))] private string _notesText = "";
+    public bool HasNotes => NotesText.Length > 0;
     /// <summary>Why there is nothing to play (empty: there is something).</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsEmpty))] private string _emptyText = "";
     public bool IsEmpty => EmptyText.Length > 0;
@@ -324,6 +327,8 @@ public sealed partial class MemoriesViewModel : ObservableObject
         Working = false;
         _leftOut360 = plan.LeftOut360;
         _unready360 = plan.Unready360;
+        _notLooked360 = plan.NotLooked360;
+        _nameless360 = plan.Nameless360;
         _leftOutAlike = plan.LeftOutAlike;
         Shots = new ObservableCollection<ShotTile>(plan.Shots.Where(s => !_removed.Contains((s.Item.Id, s.StartMs))).Select(s => new ShotTile(s)));
         Summarize();
@@ -331,6 +336,8 @@ public sealed partial class MemoriesViewModel : ObservableObject
 
     private int _leftOut360;
     private int _unready360;
+    private int _notLooked360;
+    private int _nameless360;
     private int _leftOutAlike;
 
     /// <summary>What the shots shown come to, or why there are none.</summary>
@@ -348,10 +355,15 @@ public sealed partial class MemoriesViewModel : ObservableObject
         if (_leftOutAlike > 0) notes.Add($"of photos of the same view the best one: {Format.Count(_leftOutAlike, "look-alike", "look-alikes")} left out");
         if (_leftOut360 > 0) notes.Add($"{Format.Count(_leftOut360, "360 photo", "360 photos")} left out");
         if (_unready360 > 0) notes.Add($"{Format.Count(_unready360, "360 video is", "360 videos are")} not ready, only in the cloud");
+        if (_notLooked360 > 0)
+            notes.Add($"in {Format.Count(_notLooked360, "360 video", "360 videos")} the people are not looked for yet (What is going on says how far): " +
+                      (Who.Count == 0 ? "a view ahead until then" : "nobody to follow in them yet"));
+        if (_nameless360 > 0) notes.Add($"in {Format.Count(_nameless360, "360 video", "360 videos")} nobody has a name yet: whoever is there for a while is followed (named in Who is this?, they can be chosen)");
         var views = shots.Count(s => s.Is360);
         if (views > 0) notes.Add($"{views} from 360 videos only in Make a video");
-        Summary = shots.Count == 0 ? "" : $"{string.Join(" and ", parts)}, {Format.Span(TimeSpan.FromMilliseconds(shots.Sum(s => (long)s.LengthMs)))}" +
-            (notes.Count > 0 ? $"  ({string.Join("; ", notes)})" : "");
+        Summary = shots.Count == 0 ? "" : $"{string.Join(" and ", parts)}, {Format.Span(TimeSpan.FromMilliseconds(shots.Sum(s => (long)s.LengthMs)))}";
+        // Why something may be missing: under the summary, also when there is nothing.
+        NotesText = notes.Count == 0 ? "" : string.Concat(notes.Select(n => char.ToUpperInvariant(n[0]) + n[1..] + ". "));
         EmptyText = shots.Count > 0 ? ""
             : _removed.Count > 0 ? "Everything was taken out."
             : NobodyNamed && Who.Count == 0 && _host.Repo.Years() == null ? "The library is empty: add a folder with photos and videos first."

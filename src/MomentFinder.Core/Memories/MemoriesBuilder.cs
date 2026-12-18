@@ -59,7 +59,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         var persons = o.PersonIds.Distinct().ToList();
         var maxMs = Math.Max(1, o.MomentSeconds) * 1000;
         var minMs = Math.Clamp(o.MinMomentSeconds, 1, Math.Max(1, o.MomentSeconds)) * 1000;
-        var items = repo.Query(new MediaFilter
+        var filter = new MediaFilter
         {
             SourceId = o.SourceId,
             Folder = o.SourceId == null ? null : o.Folder,
@@ -68,7 +68,13 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             To = o.ToYear is { } to ? Ms(to + 1) : null,
             PersonIds = o.Together ? persons : [],
             AnyPersonIds = o.Together ? [] : persons,
-        });
+        };
+        var items = repo.Query(filter);
+        // The 360 videos here the people analysis has not looked at: said, as nobody can be followed in them yet.
+        var here360 = (persons.Count == 0 ? items : repo.Query(filter with { PersonIds = [], AnyPersonIds = [], Kind = MediaKind.Video }))
+            .Where(i => i.IsVideo && Fisheye360.IsDualFisheye(i.RelPath)).Select(i => i.Id).Distinct().ToList();
+        var notLooked = here360.Count == 0 ? [] : repo.NotLookedForPeople(here360, Indexer.PeopleVersion);
+        var nameless = 0;
         // 360 photos need the view that looks around: not in Memories yet. A 360 video gets a view that follows the people.
         var flat = items.Where(i => i.IsVideo || !Fisheye360.IsDualFisheye(i.RelPath)).ToList();
         var leftOut = items.Count - flat.Count;
@@ -103,8 +109,24 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         }
         var videos = flat.Where(i => i.IsVideo && !Fisheye360.IsDualFisheye(i.RelPath)).ToDictionary(i => i.Id);
         var videos360 = flat.Where(i => i.IsVideo && Fisheye360.IsDualFisheye(i.RelPath)).ToDictionary(i => i.Id);
-        if (videos360.Count > 0)
-            foreach (var run in InterestingMoments.Runs360(repo.Db, persons.Count > 0 ? persons : null, videos360.Keys.ToHashSet()))
+        // Nobody chosen: everybody in them, also those nobody named yet (the named ones first).
+        var runs360 = videos360.Count == 0 ? [] : InterestingMoments.Runs360(repo.Db, persons.Count > 0 ? persons : null, videos360.Keys.ToHashSet(),
+            unnamed: persons.Count == 0);
+        nameless = runs360.Where(r => r.PersonId == 0).Select(r => r.MediaId).Distinct()
+            .Count(id => runs360.All(r => r.MediaId != id || r.PersonId == 0));
+        // A 360 video nobody is followed in (the people not looked for yet, or nobody there): a view ahead, where the camera went.
+        if (persons.Count == 0)
+        {
+            var followed = runs360.Select(r => r.MediaId).ToHashSet();
+            foreach (var video in videos360.Values.Where(v => !followed.Contains(v.Id)))
+            {
+                var length = Math.Clamp(PlainCutMs, minMs, maxMs);
+                var middle = (int)((video.DurationMs ?? 0) / 2);
+                var (start, end) = Fit(middle, middle, video.DurationMs ?? 0, length, length);
+                if (end > start) shots.Add(new Shot(video, start, end, PlainVideoWorth, ShotKind.Video));
+            }
+        }
+        foreach (var run in runs360)
             {
                 if (o.Together && !persons.All(p => p == run.PersonId || run.With.Contains(p))) continue;
                 // A long run gives several shots, each following the person for a while: the best of them are taken.
@@ -114,7 +136,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
                     shots.Add(new Shot(videos360[run.MediaId], start, end, Run360Worth(run), ShotKind.Video)
                     {
                         Track = run.Track,
-                        PersonIds = [run.PersonId],
+                        PersonIds = run.PersonId == 0 ? [] : [run.PersonId],
                     });
                 }
             }
@@ -141,7 +163,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         }
 
         var chosen = Choose(shots, o, seed);
-        return new MemoriesPlan(chosen, chosen.Sum(s => (long)s.LengthMs), leftOut, alike, unready);
+        return new MemoriesPlan(chosen, chosen.Sum(s => (long)s.LengthMs), leftOut, alike, unready, notLooked.Count, nameless);
     }
 
     /// <summary>A 360 video can be cut now: its original is on this computer, or its playing copy.</summary>
@@ -156,8 +178,10 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
     {
         var seconds = Math.Clamp(run.LengthMs / 1000.0, 1, 30);
         var worth = 0.45 + 0.4 * Math.Min(1, run.Score / seconds);
-        // Over a third of the sphere's height all the time: the one with the camera on a stick. The others first.
-        return run.Height >= HolderHeight ? worth * 0.8 : worth;
+        // Over a third of the sphere's height all the time: the one with the camera on a stick. The others first;
+        // somebody without a name after the named ones.
+        if (run.Height >= HolderHeight) worth *= 0.8;
+        return run.PersonId == 0 ? worth * 0.85 : worth;
     }
 
     /// <summary>A person this tall in a 360 video (on average) is the one holding the camera.</summary>

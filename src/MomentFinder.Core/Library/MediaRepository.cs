@@ -569,6 +569,16 @@ public sealed class MediaRepository
             .GroupBy(r => r.EventId).ToDictionary(g => g.Key, g => g.Select(r => (r.Lat, r.Lon)).ToList());
     }
 
+    /// <summary>Of these items, the ones the people analysis has not looked at yet (or looks at again).</summary>
+    public HashSet<long> NotLookedForPeople(IReadOnlyCollection<long> ids, int peopleVersion)
+    {
+        var result = new HashSet<long>();
+        using var c = _db.Open();
+        foreach (var chunk in ids.Chunk(500))
+            result.UnionWith(c.Query<long>("SELECT id FROM media WHERE id IN @chunk AND people_version<@peopleVersion", new { chunk, peopleVersion }));
+        return result;
+    }
+
     /// <summary>The first and the last year there are photos or videos of; null: an empty library.</summary>
     public (int From, int To)? Years()
     {

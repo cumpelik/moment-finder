@@ -247,7 +247,7 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
         var names = shot.PersonIds is { Count: > 0 } ids
             ? people.ListPersons(includeHidden: true).Where(p => ids.Contains(p.Id)).Select(p => p.Name).ToList()
             : [];
-        return names.Count > 0 ? string.Join(" and ", names) : "the people";
+        return names.Count > 0 ? string.Join(" and ", names) : shot.Track != null ? "somebody" : "the way ahead";
     }
 
     /// <summary>
@@ -295,12 +295,13 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
     private List<Camera> Cameras(MediaItem item, MovieShot shot, int frames)
     {
         var named = people.NamedTracks(item.Id);
-        var paths = people.TrackPaths(item.Id).Where(b => named.ContainsKey(b.Track)).GroupBy(b => b.Track)
+        // The followed track (also of somebody without a name), and the named people who may come near.
+        var paths = people.TrackPaths(item.Id).Where(b => named.ContainsKey(b.Track) || b.Track == shot.Track).GroupBy(b => b.Track)
             .Where(g => g.Any(b => b.TimeMs >= shot.StartMs - 2000 && b.TimeMs <= shot.EndMs + 2000))
             .ToDictionary(g => g.Key, g => g.ToList());
         var order = paths.Keys.ToList();
         var lead = shot.Track is { } track && paths.ContainsKey(track) ? order.IndexOf(track)
-            : order.FindIndex(t => shot.PersonIds?.Contains(named[t]) == true);
+            : order.FindIndex(t => named.TryGetValue(t, out var who) && shot.PersonIds?.Contains(who) == true);
         var interval = PeopleAnalyzer.FrameIntervalMs(item.DurationMs ?? 0);
         return Follow360.Path(order.Select(t => new Follow360.PersonPath(paths[t])).ToList(), shot.StartMs, frames, Fps, interval, lead);
     }

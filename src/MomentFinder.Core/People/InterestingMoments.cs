@@ -42,6 +42,9 @@ public static class InterestingMoments
     /// </summary>
     public const double BigHeight360 = 0.035, FullHeight360 = 0.2;
 
+    /// <summary>Somebody without a name is followed in a 360 video when seen at least this long (one of the group, not a passer-by).</summary>
+    public const int UnnamedMs = 5000;
+
     private sealed class Row
     {
         public long MediaId { get; init; }
@@ -98,10 +101,13 @@ public static class InterestingMoments
     /// into the picture when they are near). When the matching put one person on two tracks at once, the better
     /// seen one is kept.
     /// </summary>
-    public static List<Run360> Runs360(Database db, IReadOnlyCollection<long>? personIds, IReadOnlyCollection<long> mediaIds)
+    /// <param name="unnamed">
+    /// Also people nobody named yet (PersonId 0), seen for a while (UnnamedMs): somebody passing by is not followed.
+    /// </param>
+    public static List<Run360> Runs360(Database db, IReadOnlyCollection<long>? personIds, IReadOnlyCollection<long> mediaIds, bool unnamed = false)
     {
         var result = new List<Run360>();
-        foreach (var video in Paths(db, null, mediaIds).GroupBy(r => r.MediaId))
+        foreach (var video in Paths(db, null, mediaIds, unnamed).GroupBy(r => r.MediaId))
         {
             var interval = PeopleAnalyzer.FrameIntervalMs(video.First().DurationMs);
             var runs = new List<(long Track, Moment Run)>();
@@ -111,19 +117,20 @@ public static class InterestingMoments
                 var path = track.Select(r => (TimeMs: (int)r.TimeMs, r.H)).ToList();
                 foreach (var run in Runs(path, interval, track.First().PersonId, BigHeight360, FullHeight360))
                 {
+                    if (track.First().PersonId == 0 && run.EndMs - run.StartMs < UnnamedMs) continue;
                     runs.Add((track.Key, run));
                     heights[(track.Key, run.StartMs)] = path.Where(p => p.TimeMs >= run.StartMs && p.TimeMs <= run.EndMs).Select(p => p.H).DefaultIfEmpty(0).Average();
                 }
             }
             var kept = new List<(long Track, Moment Run)>();
             foreach (var r in runs.OrderByDescending(r => r.Run.Score))
-                if (!kept.Any(k => k.Run.PersonIds[0] == r.Run.PersonIds[0] && Overlap(k.Run, r.Run) > 0.5 * Math.Min(Length(k.Run), Length(r.Run))))
+                if (r.Run.PersonIds[0] == 0 || !kept.Any(k => k.Run.PersonIds[0] == r.Run.PersonIds[0] && Overlap(k.Run, r.Run) > 0.5 * Math.Min(Length(k.Run), Length(r.Run))))
                     kept.Add(r);
             foreach (var (track, run) in kept.OrderBy(k => k.Run.StartMs))
             {
                 var person = run.PersonIds[0];
                 if (personIds != null && !personIds.Contains(person)) continue;
-                var with = kept.Where(k => k.Run.PersonIds[0] != person && Overlap(k.Run, run) > 0.5 * Length(run))
+                var with = kept.Where(k => k.Run.PersonIds[0] != person && k.Run.PersonIds[0] != 0 && Overlap(k.Run, run) > 0.5 * Length(run))
                     .Select(k => k.Run.PersonIds[0]).Distinct().ToList();
                 result.Add(new Run360(video.Key, track, person, run.StartMs, run.EndMs, run.Score, with, heights[(track, run.StartMs)]));
             }
@@ -135,7 +142,8 @@ public static class InterestingMoments
     }
 
     /// <summary>The paths of the tracks of named people in the videos (of these people; null: of everybody named).</summary>
-    private static List<Row> Paths(Database db, IReadOnlyCollection<long>? personIds, IReadOnlyCollection<long>? mediaIds)
+    /// <param name="unnamed">Also the tracks nobody named (PersonId 0), not those of a hidden person (strangers).</param>
+    private static List<Row> Paths(Database db, IReadOnlyCollection<long>? personIds, IReadOnlyCollection<long>? mediaIds, bool unnamed = false)
     {
         if (personIds is { Count: 0 } || mediaIds is { Count: 0 }) return [];
         var inSql = mediaIds is { Count: <= MaxInList };
@@ -151,9 +159,16 @@ public static class InterestingMoments
                        nt.person_id AS PersonId, COALESCE(m.duration_ms, 0) AS DurationMs,
                        m.quick_hash AS QuickHash, m.size AS Size, s.kind='local' AS Local, m.rel_path AS RelPath
                 FROM track_box tb
-                JOIN (SELECT d.track, MIN(d.person_id) AS person_id FROM detection d
+                JOIN ({(unnamed
+                    ? """
+                      SELECT d.track, COALESCE(MIN(d.person_id), 0) AS person_id FROM detection d LEFT JOIN person p ON p.id=d.person_id
+                      WHERE d.track IS NOT NULL GROUP BY d.track HAVING COALESCE(MAX(p.hidden), 0)=0
+                      """
+                    : $"""
+                      SELECT d.track, MIN(d.person_id) AS person_id FROM detection d
                       JOIN person p ON p.id=d.person_id AND p.hidden=0
-                      WHERE d.track IS NOT NULL {(personIds == null ? "" : "AND d.person_id IN @personIds")} GROUP BY d.track) nt ON nt.track=tb.track
+                      WHERE d.track IS NOT NULL {(personIds == null ? "" : "AND d.person_id IN @personIds")} GROUP BY d.track
+                      """)}) nt ON nt.track=tb.track
                 JOIN media m ON m.id=tb.media_id
                 JOIN source s ON s.id=m.source_id
                 WHERE m.kind=2 AND m.missing=0 AND s.enabled=1 {(inSql ? "AND tb.media_id IN @mediaIds" : "")}

@@ -89,7 +89,10 @@ is still coming from the cloud the bar says so, and Next again goes further.
 **360 videos** in Memories get a view that follows the people, as a camera operator would: turned to the
 person, close enough that they are about half of the picture's height, wider while others are near them, never
 jerky. Each named person seen in a 360 video is a shot of its own (a long ride gives several pieces, the best
-are taken), and the same seconds of a video are not taken twice for two people. The view is made from the
+are taken), and the same seconds of a video are not taken twice for two people. With nobody chosen, people
+without a name are followed too when they are seen for at least five seconds (one of the group, not a skier
+passing by), after the named ones. A 360 video the people analysis has not looked at yet gives a view ahead,
+and the page says how many those are. The view is made from the
 original's two lenses at their full size (sharp when zoomed in, leveled by the camera's motion sensors), or
 from the playing copy when the original is not on this computer. A 360 video that is only in the cloud is
 taken when "Prepare the others too" is chosen: a video made of it downloads it first (gigabytes each).

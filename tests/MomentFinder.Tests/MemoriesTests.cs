@@ -335,6 +335,49 @@ public class MemoriesTests
     }
 
     [Fact]
+    public void WithNobodyChosenA360VideoFollowsAlsoPeopleWithoutAName()
+    {
+        using var p = new People();
+        long Video360(string name, int peopleVersion, params (long? Person, int FromMs, int ToMs)[] tracks)
+        {
+            File.WriteAllText(Path.Combine(p.Lib.MediaDir, name), "");
+            using var c = p.Lib.Db.Open();
+            var id = c.ExecuteScalar<long>("""
+                INSERT INTO media(source_id, rel_path, kind, size, mtime, taken_at, duration_ms, people_version) VALUES(@source, @name, 2, 1, 1, @at, 60000, @peopleVersion) RETURNING id
+                """, new { source = p.Source.Id, name, at = At(2024, 2, 1), peopleVersion });
+            foreach (var (person, from, to) in tracks)
+            {
+                var track = c.ExecuteScalar<long>("""
+                    INSERT INTO detection(media_id, time_ms, kind, x, y, w, h, score, quality, embedding, person_id) VALUES(@id, @from, 2, 0.5, 0.4, 0.03, 0.08, 1, 1, x'00', @person) RETURNING id
+                    """, new { id, from, person });
+                c.Execute("UPDATE detection SET track=@track WHERE id=@track", new { track });
+                for (var t = from; t <= to; t += 1000)
+                    c.Execute("INSERT INTO track_box(media_id, track, time_ms, x, y, w, h) VALUES(@id, @track, @t, 0.5, 0.4, 0.03, 0.08)", new { id, track, t });
+            }
+            return id;
+        }
+        var group = Video360("VID_group.insv", 6, (null, 10_000, 20_000), (null, 30_000, 32_000));
+        var named = Video360("VID_named.insv", 6, (p.Eva, 10_000, 20_000), (null, 10_000, 20_000));
+        var waiting = Video360("VID_waiting.insv", 0);
+
+        var plan = p.Builder.Build(new MemoriesOptions { Length = MemoriesLength.Everything, MomentSeconds = 30 });
+        // Somebody without a name seen ten seconds is followed; the one seen two seconds passed by.
+        var followed = plan.Shots.Single(s => s.Item.Id == group);
+        Assert.NotNull(followed.Track);
+        Assert.Empty(followed.PersonIds);
+        Assert.InRange(followed.StartMs, 9000, 10_000);
+        // At the same time as Eva: she is followed (the seconds once).
+        Assert.Equal([p.Eva], Assert.Single(plan.Shots, s => s.Item.Id == named).PersonIds);
+        // Not looked for people yet: a view ahead, and said.
+        var ahead = Assert.Single(plan.Shots, s => s.Item.Id == waiting);
+        Assert.Null(ahead.Track);
+        Assert.Equal((1, 1), (plan.NotLooked360, plan.Nameless360));
+
+        // With somebody chosen only they are followed.
+        Assert.Equal([named], p.Builder.Build(new MemoriesOptions { PersonIds = [p.Eva] }).Shots.Select(s => s.Item.Id));
+    }
+
+    [Fact]
     public void AFileInTheLibraryTwiceShowsOnceAnd360IsLeftOut()
     {
         using var p = new People();

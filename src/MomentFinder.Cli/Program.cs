@@ -596,7 +596,9 @@ async Task<int> MemoriesCommand(string[] a)
     foreach (var shot in plan.Shots)
         Console.WriteLine(shot.IsVideo
             ? $"{shot.Item.Taken:yyyy-MM-dd HH:mm}  {shot.Worth:0.00}  {shot.Item.RelPath}  {TimeSpan.FromMilliseconds(shot.StartMs):mm\\:ss} to {TimeSpan.FromMilliseconds(shot.EndMs):mm\\:ss}" +
-              (shot.Is360 ? $"  360, following {string.Join(", ", shot.PersonIds.Select(id => host.People.ListPersons(true).FirstOrDefault(p => p.Id == id)?.Name))}" : "")
+              (shot.Is360 ? "  360, following " + (shot.PersonIds.Count > 0
+                  ? string.Join(", ", shot.PersonIds.Select(id => host.People.ListPersons(true).FirstOrDefault(p => p.Id == id)?.Name))
+                  : shot.Track != null ? "somebody without a name" : "the way ahead") : "")
             : $"{shot.Item.Taken:yyyy-MM-dd HH:mm}  {shot.Worth:0.00}  {shot.Item.RelPath}");
     Console.WriteLine($"{plan.Shots.Count(s => !s.IsVideo)} photos and {plan.Shots.Count(s => s.IsVideo)} video moments, {TimeSpan.FromMilliseconds(plan.TotalMs):h\\:mm\\:ss}" +
         (plan.LeftOut360 > 0 ? $" ({plan.LeftOut360} in 360 left out)" : "") +
