@@ -20,6 +20,8 @@ public sealed record MediaFilter
     public long? BucketId { get; init; }
     /// <summary>All of these people are on the item.</summary>
     public IReadOnlyList<long> PersonIds { get; init; } = [];
+    /// <summary>Any of these people is on the item.</summary>
+    public IReadOnlyList<long> AnyPersonIds { get; init; } = [];
     /// <summary>Only these items.</summary>
     public IReadOnlyCollection<long>? Ids { get; init; }
     /// <summary>Videos with moments worth watching (InterestingMoments), the best first, each from its best moment.</summary>
@@ -402,6 +404,11 @@ public sealed class MediaRepository
             sql.Append($" AND m.id IN (SELECT media_id FROM detection WHERE person_id=@person{i})");
             p.Add("person" + i, filter.PersonIds[i]);
         }
+        if (filter.AnyPersonIds.Count > 0)
+        {
+            sql.Append(" AND m.id IN (SELECT media_id FROM detection WHERE person_id IN @anyPersons)");
+            p.Add("anyPersons", filter.AnyPersonIds);
+        }
         sql.Append(filter.BucketId is null ? " ORDER BY m.taken_at DESC, m.id DESC" : " ORDER BY b.position, b.added_at");
         if (limit != int.MaxValue) { sql.Append(" LIMIT @limit"); p.Add("limit", limit); }
 
@@ -560,6 +567,16 @@ public sealed class MediaRepository
         return c.Query<(long EventId, double Lat, double Lon)>(
                 "SELECT event_id, lat, lon FROM media WHERE event_id IN @ids AND lat IS NOT NULL AND lon IS NOT NULL AND missing=0", new { ids })
             .GroupBy(r => r.EventId).ToDictionary(g => g.Key, g => g.Select(r => (r.Lat, r.Lon)).ToList());
+    }
+
+    /// <summary>The first and the last year there are photos or videos of; null: an empty library.</summary>
+    public (int From, int To)? Years()
+    {
+        using var c = _db.Open();
+        const string where = "FROM media m JOIN source s ON s.id=m.source_id WHERE m.missing=0 AND s.enabled=1";
+        if (c.ExecuteScalar<long?>($"SELECT MIN(m.taken_at) {where}") is not { } first) return null;
+        var last = c.ExecuteScalar<long>($"SELECT MAX(m.taken_at) {where}");
+        return (DateTime.UnixEpoch.AddMilliseconds(first).Year, DateTime.UnixEpoch.AddMilliseconds(last).Year);
     }
 
     public LibraryStats Stats(int analysisVersion)

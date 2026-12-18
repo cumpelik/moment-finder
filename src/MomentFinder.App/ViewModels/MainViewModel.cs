@@ -9,6 +9,7 @@ using Material.Icons;
 using MomentFinder.Buckets;
 using MomentFinder.Cloud;
 using MomentFinder.Library;
+using MomentFinder.Memories;
 using MomentFinder.People;
 using MomentFinder.Search;
 
@@ -31,11 +32,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public PeopleViewModel People { get; }
 
     /// <summary>What the main area shows: the grid of photos, or one of the people screens.</summary>
-    public bool IsGridMode => CurrentScope?.Kind is not (SidebarKind.Groups or SidebarKind.Review or SidebarKind.Activity) && !ShowPersonFaces;
+    public bool IsGridMode => CurrentScope?.Kind is not (SidebarKind.Groups or SidebarKind.Review or SidebarKind.Activity or SidebarKind.Memories) && !ShowPersonFaces;
+    /// <summary>Memories: who, where and when on top, what that gives below, as a page in place of the photos.</summary>
+    public bool IsMemoriesMode => CurrentScope?.Kind == SidebarKind.Memories;
+    public MemoriesViewModel Memories { get; }
     /// <summary>What is going on in the background, as a page in place of the photos.</summary>
     public bool IsActivityMode => CurrentScope?.Kind == SidebarKind.Activity;
     /// <summary>The page shows photos (or a person's faces) and says how many: not Who is this, the review, What is going on.</summary>
-    public bool ShowsResults => !IsPeopleScreen && !IsActivityMode;
+    public bool ShowsResults => !IsPeopleScreen && !IsActivityMode && !IsMemoriesMode;
     public SidebarEntry? ActivityEntry => SidebarItems.OfType<SidebarEntry>().FirstOrDefault(e => e.Kind == SidebarKind.Activity);
     public bool IsGroupsMode => CurrentScope?.Kind == SidebarKind.Groups;
     public bool IsReviewMode => CurrentScope?.Kind == SidebarKind.Review;
@@ -102,6 +106,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         host.Indexer.Proxies360 = true;
         Thumbnails = new ThumbnailLoader(host.Indexer, host.Paths, host.Cloud.Streams);
         People = new PeopleViewModel(host, Thumbnails, () => Dispatcher.UIThread.Post(RebuildSidebar));
+        Memories = new MemoriesViewModel(host, Thumbnails);
+        Memories.PlayRequested += PlayMemories;
         host.Identity.Changed += () => Dispatcher.UIThread.Post(() =>
         {
             RebuildSidebar();
@@ -298,6 +304,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var best = _counts?.Best ?? 0;
         if (best > 0 || _host.PeopleModel != null)
             SidebarItems.Add(new SidebarEntry(SidebarKind.Best, 0, "Best moments", _counts == null ? "" : best.ToString("N0"), "The best moments of your videos"));
+        SidebarItems.Add(new SidebarEntry(SidebarKind.Memories, 0, "Memories", "",
+            "Say who, where and when: their photos and the best moments of their videos play one after another"));
         SidebarItems.Add(new SidebarEntry(SidebarKind.Activity, 0, "What is going on", "",
             "Everything MomentFinder does in the background: what runs now, what comes next and what was done, each with its own Pause"));
         SidebarItems.Add(new SidebarHeader("SOURCES", "Add a folder", SidebarKind.Source));
@@ -618,6 +626,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsReviewMode));
         OnPropertyChanged(nameof(IsPeopleScreen));
         OnPropertyChanged(nameof(IsActivityMode));
+        OnPropertyChanged(nameof(IsMemoriesMode));
         OnPropertyChanged(nameof(ShowsResults));
         // The page of what is going on reads often while it is shown, rarely otherwise.
         Activity.Watch(entry.Kind == SidebarKind.Activity);
@@ -625,6 +634,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (entry.Kind == SidebarKind.Activity)
         {
             _ = Activity.Jobs.ReloadAsync();
+            return;
+        }
+        if (entry.Kind == SidebarKind.Memories)
+        {
+            var (person, source, folder) = _memoriesFor;
+            _memoriesFor = default;
+            Memories.Open(person, source, folder);
             return;
         }
         if (entry.Kind == SidebarKind.Groups)
@@ -1406,6 +1422,49 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var player = CreatePlayer(tiles, 0, autoPlay: false);
         player.ShowPeopleHere();
         player.PauseOnOpen = true;
+        PlayerRequested?.Invoke(player, true);
+    }
+
+    // ---- memories ----
+
+    /// <summary>Whose or which folder's memories the page opens with when it is chosen next.</summary>
+    private (long? PersonId, long? SourceId, string? Folder) _memoriesFor;
+
+    /// <summary>
+    /// The page Memories: as it was left, or for a person (their memories) or a folder (the best of it in a few minutes).
+    /// </summary>
+    public void OpenMemories(long? personId = null, long? sourceId = null, string? folder = null)
+    {
+        if (SidebarItems.OfType<SidebarEntry>().FirstOrDefault(e => e.Kind == SidebarKind.Memories) is not { } entry) return;
+        if (IsMemoriesMode)
+        {
+            Memories.Open(personId, sourceId, folder);
+            return;
+        }
+        _memoriesFor = (personId, sourceId, folder);
+        SelectedSidebarItem = entry;
+    }
+
+    [RelayCommand]
+    private void ShowMemories() => OpenMemories();
+
+    /// <summary>Plays the shots of the page Memories: each photo for its seconds, of each video only its chosen part.</summary>
+    private void PlayMemories(IReadOnlyList<Shot> shots, int photoSeconds)
+    {
+        var shotOf = new Dictionary<TileViewModel, Shot>(ReferenceEqualityComparer.Instance);
+        var tiles = new List<TileViewModel>(shots.Count);
+        foreach (var shot in shots)
+        {
+            var tile = new TileViewModel(shot.Item, shot.StartMs);
+            shotOf[tile] = shot;
+            tiles.Add(tile);
+        }
+        var entries = new Playlist(tiles, t => shotOf[t] is var s && s.IsVideo
+            ? new PlaylistEntry(s.Item, s.StartMs, [(s.StartMs, s.EndMs)])
+            : new PlaylistEntry(t.Item, 0));
+        var chosen = new MomentChoice("Only the chosen moments", MomentKind.Match, []);
+        var player = new PlayerViewModel(entries, 0, autoPlay: true, new PlayerSettings(photoSeconds, Volume), this,
+            [new MomentChoice("Whole videos", MomentKind.Whole, []), chosen], chosen);
         PlayerRequested?.Invoke(player, true);
     }
 

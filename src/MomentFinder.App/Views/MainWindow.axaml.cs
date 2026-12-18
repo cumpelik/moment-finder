@@ -81,6 +81,7 @@ public partial class MainWindow : Window
         _vm.LibraryCopy.RestartRequested += Restart;
         _activityPage = new ActivityPanel(_vm.Activity);
         ActivityHost.Content = _activityPage;
+        MemoriesHost.Content = new MemoriesPanel(_vm.Memories);
         ShowGridItems();
         ApplyTileSize();
         ApplySidebar();
@@ -212,6 +213,14 @@ public partial class MainWindow : Window
                 case Key.O: _ = ReviewOtherAsync(_vm.People.ReviewCurrent); break;
                 default: return;
             }
+            e.Handled = true;
+            return;
+        }
+        if (_vm.IsMemoriesMode)
+        {
+            // The photos' keys have nothing to act on here; P plays what the page shows.
+            if (e.Key != Key.P) return;
+            _vm.Memories.PlayCommand.Execute(null);
             e.Handled = true;
             return;
         }
@@ -881,6 +890,20 @@ public partial class MainWindow : Window
     private void OnRescanEntry(object? sender, RoutedEventArgs e)
     {
         if (EntryOf(sender) is { Kind: SidebarKind.Source } entry) _vm?.Rescan(entry);
+    }
+
+    /// <summary>The memories of a person or a folder (the one right clicked, or the one chosen on the left): the page opens for it.</summary>
+    private void OnEntryMemories(object? sender, RoutedEventArgs e)
+    {
+        switch (EntryOf(sender))
+        {
+            case { Kind: SidebarKind.Person } person:
+                _vm?.OpenMemories(personId: person.Id);
+                break;
+            case { Kind: SidebarKind.Source } folder:
+                _vm?.OpenMemories(sourceId: folder.Id, folder: folder.Folder);
+                break;
+        }
     }
 
     /// <summary>A source and the cloud: back it up, clone it there, or give a folder in the cloud a home here.</summary>

@@ -1,0 +1,217 @@
+using Dapper;
+using MomentFinder.Library;
+using MomentFinder.Memories;
+using MomentFinder.People;
+
+namespace MomentFinder.Tests;
+
+/// <summary>What to show for a choice of people, place and years: the photos, the moments, and what fits the asked length.</summary>
+public class MemoriesTests
+{
+    private static long At(int year, int month, int day, int hour = 12) =>
+        new DateTimeOffset(year, month, day, hour, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+
+    private static Shot Photo(long id, long takenAt, double worth = 0.5, int seconds = 5) =>
+        new(new MediaItem { Id = id, Kind = MediaKind.Photo, TakenAt = takenAt, RelPath = id + ".jpg" }, 0, seconds * 1000, worth, ShotKind.Photo);
+
+    /// <summary>A library with Eva and Petr: photos and videos are added with who is on them.</summary>
+    private sealed class People : IDisposable
+    {
+        public TestLibrary Lib { get; } = new();
+        public Source Source { get; }
+        public PeopleRepository Repo { get; }
+        public long Eva { get; }
+        public long Petr { get; }
+        private long _track = 100;
+
+        public People()
+        {
+            Source = Lib.AddSource();
+            Repo = new PeopleRepository(Lib.Db);
+            Eva = Repo.CreatePerson("Eva").Id;
+            Petr = Repo.CreatePerson("Petr").Id;
+        }
+
+        public MemoriesBuilder Builder => new(Lib.Repo, Repo);
+
+        public long Photo(string name, long takenAt, params long[] persons)
+        {
+            using var c = Lib.Db.Open();
+            var id = c.ExecuteScalar<long>("""
+                INSERT INTO media(source_id, rel_path, kind, size, mtime, taken_at) VALUES(@source, @name, 1, 1, 1, @takenAt) RETURNING id
+                """, new { source = Source.Id, name, takenAt });
+            foreach (var person in persons)
+                c.Execute("INSERT INTO detection(media_id, time_ms, kind, x, y, w, h, score, quality, embedding, person_id) VALUES(@id, 0, 1, 0, 0, 0.2, 0.3, 1, 0.9, x'00', @person)",
+                    new { id, person });
+            return id;
+        }
+
+        /// <summary>A video of a minute; each person is big in it from their second on, for five seconds.</summary>
+        public long Video(string name, long takenAt, params (long Person, int FromSecond)[] persons)
+        {
+            using var c = Lib.Db.Open();
+            var id = c.ExecuteScalar<long>("""
+                INSERT INTO media(source_id, rel_path, kind, size, mtime, taken_at, duration_ms) VALUES(@source, @name, 2, 1, 1, @takenAt, 60000) RETURNING id
+                """, new { source = Source.Id, name, takenAt });
+            foreach (var (person, from) in persons)
+            {
+                var track = _track++;
+                c.Execute("INSERT INTO detection(media_id, time_ms, kind, x, y, w, h, score, quality, track, embedding, person_id) VALUES(@id, @t, 1, 0, 0, 0.2, 0.5, 1, 1, @track, x'00', @person)",
+                    new { id, t = from * 1000, track, person });
+                for (var t = from * 1000; t <= from * 1000 + 5000; t += 1000)
+                    c.Execute("INSERT INTO track_box(media_id, track, time_ms, x, y, w, h) VALUES(@id, @track, @t, 0, 0, 0.2, 0.5)", new { id, track, t });
+            }
+            return id;
+        }
+
+        public void Dispose() => Lib.Dispose();
+    }
+
+    [Fact]
+    public void MomentsOfOnePersonInTheChosenVideos()
+    {
+        using var p = new People();
+        var both = p.Video("both.mp4", At(2020, 7, 1), (p.Eva, 5), (p.Petr, 30));
+        var petr = p.Video("petr.mp4", At(2020, 7, 2), (p.Petr, 5));
+        var other = p.Video("other.mp4", At(2020, 7, 3), (p.Eva, 5));
+
+        // Everybody, everywhere: as before.
+        Assert.Equal(3, InterestingMoments.Find(p.Lib.Db).Count);
+
+        var eva = InterestingMoments.Find(p.Lib.Db, [p.Eva], null);
+        Assert.Equal([both, other], eva.Select(v => v.MediaId).Order());
+        // Only her part of the video with both of them.
+        var moment = Assert.Single(eva.Single(v => v.MediaId == both).Moments);
+        Assert.Equal([p.Eva], moment.PersonIds);
+        Assert.InRange(moment.StartMs, 3000, 5000);
+
+        Assert.Equal([both], InterestingMoments.Find(p.Lib.Db, [p.Eva], [both, petr]).Select(v => v.MediaId));
+        Assert.Empty(InterestingMoments.Find(p.Lib.Db, [p.Eva], [petr]));
+        Assert.Empty(InterestingMoments.Find(p.Lib.Db, [], null));
+    }
+
+    [Fact]
+    public void AnyOfThePeopleOrAllOfThem()
+    {
+        using var p = new People();
+        var eva = p.Photo("eva.jpg", At(2020, 1, 1), p.Eva);
+        var petr = p.Photo("petr.jpg", At(2020, 1, 2), p.Petr);
+        var both = p.Photo("both.jpg", At(2020, 1, 3), p.Eva, p.Petr);
+        p.Photo("nobody.jpg", At(2020, 1, 4));
+
+        Assert.Equal([eva, petr, both], p.Lib.Repo.Query(new MediaFilter { AnyPersonIds = [p.Eva, p.Petr] }).Select(i => i.Id).Order());
+        Assert.Equal([both], p.Lib.Repo.Query(new MediaFilter { PersonIds = [p.Eva, p.Petr] }).Select(i => i.Id));
+    }
+
+    [Fact]
+    public void APersonsPhotosAndMomentsInTimeOrder()
+    {
+        using var p = new People();
+        var first = p.Photo("2019/a.jpg", At(2019, 5, 1), p.Eva);
+        var video = p.Video("2020/ski.mp4", At(2020, 2, 1), (p.Eva, 10), (p.Petr, 40));
+        var last = p.Photo("2021/b.jpg", At(2021, 5, 1), p.Eva, p.Petr);
+        p.Photo("2021/petr.jpg", At(2021, 6, 1), p.Petr);
+
+        var plan = p.Builder.Build(new MemoriesOptions { PersonIds = [p.Eva], PhotoSeconds = 4 });
+        Assert.Equal([first, video, last], plan.Shots.Select(s => s.Item.Id));
+        var moment = plan.Shots[1];
+        Assert.True(moment.IsVideo);
+        // Her five seconds with a second before and after, not Petr's part.
+        Assert.InRange(moment.StartMs, 8000, 10000);
+        Assert.InRange(moment.EndMs, 15000, 17000);
+        Assert.Equal(4000, plan.Shots[0].LengthMs);
+        Assert.Equal(plan.Shots.Sum(s => (long)s.LengthMs), plan.TotalMs);
+
+        // Newest first, only photos, only one year.
+        Assert.Equal([last, first], p.Builder.Build(new MemoriesOptions { PersonIds = [p.Eva], Show = MemoriesShow.Photos, Order = MemoriesOrder.NewestFirst })
+            .Shots.Select(s => s.Item.Id));
+        Assert.Equal([video], p.Builder.Build(new MemoriesOptions { PersonIds = [p.Eva], FromYear = 2020, ToYear = 2020 }).Shots.Select(s => s.Item.Id));
+        // Only where both are: the photo of both; the video has them at different times.
+        Assert.Equal([last], p.Builder.Build(new MemoriesOptions { PersonIds = [p.Eva, p.Petr], Together = true }).Shots.Select(s => s.Item.Id));
+        // A folder of the source.
+        Assert.Equal([first], p.Builder.Build(new MemoriesOptions { PersonIds = [p.Eva], SourceId = p.Source.Id, Folder = "2019" }).Shots.Select(s => s.Item.Id));
+    }
+
+    [Fact]
+    public void ALongMomentPlaysItsMiddle()
+    {
+        Assert.Equal((2000, 9000), MemoriesBuilder.Middle(2000, 9000, 12000));
+        Assert.Equal((9000, 21000), MemoriesBuilder.Middle(0, 30000, 12000));
+    }
+
+    [Fact]
+    public void AClearBigFaceIsWorthMoreThanAFigureFarAway()
+    {
+        var face = MemoriesBuilder.PhotoWorth([new PhotoLook { PersonId = 1, Kind = Analysis.DetectionKind.Face, H = 0.3f, Quality = 0.9f }]);
+        var small = MemoriesBuilder.PhotoWorth([new PhotoLook { PersonId = 1, Kind = Analysis.DetectionKind.Face, H = 0.05f, Quality = 0.4f }]);
+        var figure = MemoriesBuilder.PhotoWorth([new PhotoLook { PersonId = 1, Kind = Analysis.DetectionKind.Body, H = 0.3f, Quality = 0.9f }]);
+        var nobody = MemoriesBuilder.PhotoWorth([]);
+        Assert.True(face > small && small > figure && figure > nobody);
+    }
+
+    [Fact]
+    public void AYearKeepsToItsLengthAndSpreadsOverItsDays()
+    {
+        var shots = new List<Shot>();
+        // A hundred photos of one afternoon, and one photo in each of five other months; 2021 has only three photos.
+        for (var i = 0; i < 100; i++) shots.Add(Photo(i, At(2020, 7, 14) + i * 1000));
+        for (var m = 1; m <= 5; m++) shots.Add(Photo(200 + m, At(2020, m, 3)));
+        for (var i = 0; i < 3; i++) shots.Add(Photo(300 + i, At(2021, 3, 1 + i)));
+
+        var chosen = MemoriesBuilder.Choose(shots, new MemoriesOptions { Length = MemoriesLength.PerYear, PerYearMinutes = 1 }, 0);
+        var of2020 = chosen.Where(s => s.Item.Taken.Year == 2020).ToList();
+        // A minute of photos of five seconds.
+        Assert.Equal(12, of2020.Count);
+        // Every other month is there; the afternoon did not take it all.
+        Assert.Equal(5, of2020.Count(s => s.Item.Id >= 200));
+        // A year that fits is whole.
+        Assert.Equal(3, chosen.Count(s => s.Item.Taken.Year == 2021));
+        // In time order.
+        Assert.Equal(chosen.OrderBy(s => s.Item.TakenAt).Select(s => s.Item.Id), chosen.Select(s => s.Item.Id));
+    }
+
+    [Fact]
+    public void TheBestComeFirstWhenNotAllFits()
+    {
+        var shots = Enumerable.Range(0, 20).Select(i => Photo(i, At(2020, 1, 1 + i), worth: i == 7 || i == 13 ? 0.9 : 0.3)).ToList();
+        var chosen = MemoriesBuilder.Choose(shots, new MemoriesOptions { Length = MemoriesLength.InTotal, TotalMinutes = 1 }, 0);
+        Assert.Equal(12, chosen.Count);
+        Assert.Contains(chosen, s => s.Item.Id == 7);
+        Assert.Contains(chosen, s => s.Item.Id == 13);
+    }
+
+    [Fact]
+    public void ShuffleIsTheSameForTheSameSeed()
+    {
+        var shots = Enumerable.Range(0, 30).Select(i => Photo(i, At(2020, 1, 1) + i)).ToList();
+        var o = new MemoriesOptions { Order = MemoriesOrder.Shuffle };
+        var a = MemoriesBuilder.Choose(shots, o, 5).Select(s => s.Item.Id).ToList();
+        Assert.Equal(a, MemoriesBuilder.Choose(shots, o, 5).Select(s => s.Item.Id));
+        Assert.NotEqual(a, shots.Select(s => s.Item.Id));
+        Assert.Equal(a.Order(), shots.Select(s => s.Item.Id));
+    }
+
+    [Fact]
+    public void AFileInTheLibraryTwiceShowsOnceAnd360IsLeftOut()
+    {
+        using var p = new People();
+        var cloud = p.Lib.Repo.AddSource(SourceKinds.Cloud, Path.Combine(p.Lib.Root, "cache"), "Store", "nowhere:bucket");
+        using (var c = p.Lib.Db.Open())
+        {
+            foreach (var source in new[] { cloud.Id, p.Source.Id })
+            {
+                var id = c.ExecuteScalar<long>("""
+                    INSERT INTO media(source_id, rel_path, kind, size, mtime, quick_hash, taken_at) VALUES(@source, 'twice.jpg', 1, 5, 1, 'abc', 1) RETURNING id
+                    """, new { source });
+                c.Execute("INSERT INTO detection(media_id, time_ms, kind, x, y, w, h, score, quality, embedding, person_id) VALUES(@id, 0, 1, 0, 0, 0.2, 0.3, 1, 0.9, x'00', @person)",
+                    new { id, person = p.Eva });
+            }
+        }
+        p.Photo("round.insp", At(2020, 1, 1), p.Eva);
+
+        var plan = p.Builder.Build(new MemoriesOptions { PersonIds = [p.Eva] });
+        var shot = Assert.Single(plan.Shots);
+        Assert.Equal(p.Source.Id, shot.Item.SourceId);
+        Assert.Equal(1, plan.LeftOut360);
+    }
+}

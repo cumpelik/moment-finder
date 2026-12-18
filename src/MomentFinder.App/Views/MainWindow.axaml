@@ -148,6 +148,7 @@
                         <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" Background="Transparent" ToolTip.Tip="{Binding ToolTip}" Margin="{Binding Indent}">
                             <Grid.ContextMenu>
                                 <ContextMenu IsVisible="{Binding HasMenu}">
+                                    <MenuItem Header="{Binding MemoriesText}" Click="OnEntryMemories" IsVisible="{Binding CanMemories}" />
                                     <MenuItem Header="Rename..." Click="OnRenameEntry" IsVisible="{Binding CanRename}" />
                                     <MenuItem Header="Upload" Click="OnHereUpload" IsVisible="{Binding CanUpload}" />
                                     <MenuItem Header="New folder..." Click="OnTreeNewFolder" IsVisible="{Binding CanUpload}" />
@@ -417,6 +418,8 @@
                                         <StackPanel Orientation="Horizontal">
                                             <views:RibbonToggle Icon="FaceRecognition" Text="Faces and figures" IsChecked="{Binding ShowPersonFaces}"
                                                                 ToolTip.Tip="The faces and figures recognized as this person: check and correct them" />
+                                            <views:RibbonButton Icon="MovieOpenPlayOutline" Text="{Binding CurrentScope.MemoriesText, FallbackValue='Memories'}" Click="OnEntryMemories"
+                                                                ToolTip.Tip="Their photos and the best moments of their videos, played one after another" />
                                             <views:RibbonButton Icon="PencilOutline" Text="Rename..." Click="OnRenameEntry" ToolTip.Tip="Another name for this person" />
                                         </StackPanel>
                                     </DockPanel>
@@ -435,6 +438,15 @@
                                             <views:RibbonButton Icon="PlayCircleOutline" Text="Play all" Command="{Binding PlayAllCommand}"
                                                                 ToolTip.Tip="Play all (P): the selection, or the whole result" />
                                             <views:RibbonButton Icon="ShuffleVariant" Text="Shuffle" Command="{Binding ShuffleCommand}" ToolTip.Tip="Shuffle (S)" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Memories" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="MovieOpenPlayOutline" Text="Memories" Command="{Binding ShowMemoriesCommand}"
+                                                                ToolTip.Tip="Say who, where and when: their photos and the best moments of their videos play one after another" />
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
@@ -600,6 +612,15 @@
                                 </Border>
                                 <Border Classes="rgroup context">
                                     <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Play" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="MovieOpenPlayOutline" Text="Memories of this folder" Click="OnEntryMemories"
+                                                                ToolTip.Tip="The best photos and video moments of this folder, a few minutes of them, played one after another (a trip, a year)" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
                                         <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Cloud" />
                                         <StackPanel Orientation="Horizontal">
                                             <views:RibbonButton Icon="CloudSyncOutline" Text="Backup and cloud..." Click="OnSourceCloud"
@@ -632,6 +653,15 @@
                         </TabItem.Header>
                         <Border Classes="band">
                             <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Play" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="MovieOpenPlayOutline" Text="Memories of this folder" Click="OnEntryMemories"
+                                                                ToolTip.Tip="The best photos and video moments of this folder, a few minutes of them, played one after another (a trip, a year)" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
                                 <Border Classes="rgroup context">
                                     <DockPanel>
                                         <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Put in" />
@@ -745,6 +775,15 @@
                                                                 ToolTip.ShowOnDisabled="True" ToolTip.Tip="The selected pictures are another person: say who" />
                                             <views:RibbonButton Icon="AccountBoxOutline" Text="Use as picture" Command="{Binding People.SetCoverCommand}" IsEnabled="{Binding ShowPersonFaces}"
                                                                 ToolTip.ShowOnDisabled="True" ToolTip.Tip="The selected face becomes this person's picture" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Play" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="MovieOpenPlayOutline" Text="{Binding CurrentScope.MemoriesText, FallbackValue='Memories'}" Click="OnEntryMemories"
+                                                                ToolTip.Tip="Their photos and the best moments of their videos, played one after another" />
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
@@ -1277,6 +1316,9 @@
 
             <!-- What is going on in the background: a page of its own, chosen on the left -->
             <ContentControl x:Name="ActivityHost" Grid.Row="3" IsVisible="{Binding IsActivityMode}" />
+
+            <!-- Memories: who, where, when, and what that gives -->
+            <ContentControl x:Name="MemoriesHost" Grid.Row="3" IsVisible="{Binding IsMemoriesMode}" />
 
             <!-- Empty library -->
             <StackPanel Grid.Row="3" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" IsVisible="{Binding IsLibraryEmpty}">

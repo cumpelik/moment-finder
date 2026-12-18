@@ -8,6 +8,8 @@ public enum SidebarKind
     All,
     /// <summary>Videos with moments worth watching: somebody named, big, for a few seconds.</summary>
     Best,
+    /// <summary>Memories: the photos and video moments of chosen people, a place and years, played one after another.</summary>
+    Memories,
     Source,
     /// <summary>A folder being cloned to the cloud: there already, its files on their way (the id is the folder's source).</summary>
     Clone,
@@ -56,6 +58,7 @@ public sealed record SidebarEntry(SidebarKind Kind, long Id, string Name, string
     {
         SidebarKind.All => MaterialIconKind.ImageMultiple,
         SidebarKind.Best => MaterialIconKind.StarOutline,
+        SidebarKind.Memories => MaterialIconKind.MovieOpenPlayOutline,
         SidebarKind.Source when IsSubfolder => MaterialIconKind.FolderOutline,
         SidebarKind.Source => MaterialIconKind.Folder,
         SidebarKind.Clone => MaterialIconKind.CloudUploadOutline,
@@ -104,7 +107,10 @@ public sealed record SidebarEntry(SidebarKind Kind, long Id, string Name, string
     /// <summary>Read-only, but turned off with the password until it is turned on again or the app ends.</summary>
     public bool IsTurnedOff { get; init; }
     public bool CanMakeReadOnly => Kind == SidebarKind.Source && !IsSubfolder && !IsLocked && !IsTurnedOff;
-    public bool HasMenu => CanRename || CanRescan || CanRemove || HasCloudButton || CanUpload;
+    /// <summary>A person or a folder: its memories can be played (the page Memories opens for it).</summary>
+    public bool CanMemories => Kind is SidebarKind.Person or SidebarKind.Source;
+    public string MemoriesText => Kind == SidebarKind.Person ? $"Memories of {Name}" : "Memories of this folder";
+    public bool HasMenu => CanRename || CanRescan || CanRemove || HasCloudButton || CanUpload || CanMemories;
     public string RemoveText => Kind switch
     {
         SidebarKind.Source => "Remove from the library (files stay)",

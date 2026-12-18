@@ -4,6 +4,7 @@ using MomentFinder;
 using MomentFinder.Analysis;
 using MomentFinder.Buckets;
 using MomentFinder.Library;
+using MomentFinder.Memories;
 
 // The library without the UI: for scripting, for a server without a display, and for testing the pipeline.
 // The data folder is the same as the application's unless MOMENTFINDER_DATA says otherwise.
@@ -53,6 +54,10 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
           bucket create <name>
           bucket add <name> <query...>     add search results to a bucket
           bucket export <name> <folder> [--no-numbers]
+          memories [--person <name>]... [--together] [--source <id>] [--folder <folder>] [--years <from>-<to>]
+                   [--photos | --videos] [--newest | --shuffle] [--per-year <min> | --total <min>]
+                   [--photo-seconds <n>] [--moment-seconds <n>]
+                                           what Memories plays: the photos and video moments of people, a place and years
         """);
     return 0;
 }
@@ -377,6 +382,9 @@ switch (args[0])
     case "bucket" when args.Length >= 2:
         return await BucketCommand(args.Skip(1).ToArray());
 
+    case "memories":
+        return MemoriesCommand(args.Skip(1).ToArray());
+
     default:
         return Fail($"Unknown command: {string.Join(' ', args)}");
 }
@@ -533,6 +541,57 @@ async Task<int> BucketCommand(string[] a)
         default:
             return Fail("Unknown bucket command");
     }
+}
+
+int MemoriesCommand(string[] a)
+{
+    var o = new MemoriesOptions();
+    var persons = new List<long>();
+    for (var i = 0; i < a.Length; i++)
+    {
+        string Value() => ++i < a.Length ? a[i] : throw new ArgumentException($"{a[i - 1]} needs a value");
+        int Number() => int.Parse(Value(), CultureInfo.InvariantCulture);
+        try
+        {
+            switch (a[i])
+            {
+                case "--person":
+                    var name = Value();
+                    if (host.People.FindPerson(name) is not { } person) return Fail($"No person {name}");
+                    persons.Add(person.Id);
+                    break;
+                case "--together": o = o with { Together = true }; break;
+                case "--source": o = o with { SourceId = Number() }; break;
+                case "--folder": o = o with { Folder = Value().Trim('/') }; break;
+                case "--years":
+                    var years = Value().Split('-');
+                    o = o with { FromYear = int.Parse(years[0], CultureInfo.InvariantCulture), ToYear = int.Parse(years[^1], CultureInfo.InvariantCulture) };
+                    break;
+                case "--photos": o = o with { Show = MemoriesShow.Photos }; break;
+                case "--videos": o = o with { Show = MemoriesShow.Videos }; break;
+                case "--newest": o = o with { Order = MemoriesOrder.NewestFirst }; break;
+                case "--shuffle": o = o with { Order = MemoriesOrder.Shuffle }; break;
+                case "--per-year": o = o with { Length = MemoriesLength.PerYear, PerYearMinutes = Number() }; break;
+                case "--total": o = o with { Length = MemoriesLength.InTotal, TotalMinutes = Number() }; break;
+                case "--photo-seconds": o = o with { PhotoSeconds = Number() }; break;
+                case "--moment-seconds": o = o with { MomentSeconds = Number() }; break;
+                default: return Fail($"Unknown option: {a[i]}");
+            }
+        }
+        catch (Exception e) when (e is ArgumentException or FormatException)
+        {
+            return Fail(e.Message);
+        }
+    }
+    if (o.Folder != null && o.SourceId == null) return Fail("--folder needs --source");
+    var plan = new MemoriesBuilder(host.Repo, host.People).Build(o with { PersonIds = persons }, Environment.TickCount);
+    foreach (var shot in plan.Shots)
+        Console.WriteLine(shot.IsVideo
+            ? $"{shot.Item.Taken:yyyy-MM-dd HH:mm}  {shot.Worth:0.00}  {shot.Item.RelPath}  {TimeSpan.FromMilliseconds(shot.StartMs):mm\\:ss} to {TimeSpan.FromMilliseconds(shot.EndMs):mm\\:ss}"
+            : $"{shot.Item.Taken:yyyy-MM-dd HH:mm}  {shot.Worth:0.00}  {shot.Item.RelPath}");
+    Console.WriteLine($"{plan.Shots.Count(s => !s.IsVideo)} photos and {plan.Shots.Count(s => s.IsVideo)} video moments, {TimeSpan.FromMilliseconds(plan.TotalMs):h\\:mm\\:ss}" +
+        (plan.LeftOut360 > 0 ? $" ({plan.LeftOut360} in 360 left out)" : ""));
+    return 0;
 }
 
 void PrintMatch(MomentFinder.People.IdentityService.Result r) =>

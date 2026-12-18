@@ -34,6 +34,16 @@ public sealed class Person
     public long MediaCount { get; init; }
 }
 
+/// <summary>A named face or figure on a photo: how tall it is in the picture (0..1) and how well it is seen.</summary>
+public sealed class PhotoLook
+{
+    public long MediaId { get; init; }
+    public long PersonId { get; init; }
+    public DetectionKind Kind { get; init; }
+    public float H { get; init; }
+    public float Quality { get; init; }
+}
+
 /// <summary>A detection to store: box normalized to 0..1 of the upright image.</summary>
 public sealed record NewDetection(DetectionKind Kind, int TimeMs, float X, float Y, float W, float H, float Score,
     float Quality, float[] Embedding, int? Track, int? LinkedIndex);
@@ -767,6 +777,25 @@ public sealed class PeopleRepository
             result[video.Key] = merged;
         }
         return result;
+    }
+
+    /// <summary>
+    /// How the named people look on photos: one row for each face or figure with a name (of these people; null:
+    /// of everybody named), for choosing the photos worth showing.
+    /// </summary>
+    public List<PhotoLook> PhotoLooks(IReadOnlyCollection<long>? personIds)
+    {
+        if (personIds is { Count: 0 }) return [];
+        var p = new DynamicParameters();
+        if (personIds != null) p.Add("personIds", personIds);
+        using var c = _db.Open();
+        return c.Query<PhotoLook>($"""
+            SELECT d.media_id AS MediaId, d.person_id AS PersonId, d.kind AS Kind, d.h AS H, d.quality AS Quality
+            FROM detection d
+            JOIN person p ON p.id=d.person_id AND p.hidden=0
+            JOIN media m ON m.id=d.media_id AND m.kind=1 AND m.missing=0
+            {(personIds == null ? "" : "WHERE d.person_id IN @personIds")}
+            """, p).ToList();
     }
 
     public Dictionary<long, int> FirstAppearance(IEnumerable<long> personIds)

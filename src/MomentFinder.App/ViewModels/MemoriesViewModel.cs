@@ -1,0 +1,426 @@
+using System.Collections.ObjectModel;
+using System.Text.Json;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using MomentFinder.App.Services;
+using MomentFinder.Library;
+using MomentFinder.Memories;
+
+namespace MomentFinder.App.ViewModels;
+
+/// <summary>Somebody the memories are about, or somebody who can be added.</summary>
+public sealed record MemoriesPerson(long Id, string Name, long MediaCount)
+{
+    public string AddText => $"{Name}  ({MediaCount:N0})";
+    public override string ToString() => Name;
+}
+
+/// <summary>Where the memories are taken from: the whole library, a source or a folder in it.</summary>
+public sealed record MemoriesPlace(string Name, long? SourceId, string Folder)
+{
+    public override string ToString() => Name;
+}
+
+/// <summary>One shot of the proposal: its picture, when it is from and how long it plays.</summary>
+public sealed class ShotTile(Shot shot)
+{
+    public Shot Shot { get; } = shot;
+    public TileViewModel Tile { get; } = new(shot.Item, shot.IsVideo ? shot.StartMs + Math.Min(1000, shot.LengthMs / 2) : 0);
+    public bool IsVideo => Shot.IsVideo;
+    public string When => Shot.Item.Taken.ToString("d. M. yyyy");
+    public string Length => Format.Duration(Shot.LengthMs);
+    public string ToolTip => Shot.IsVideo
+        ? $"{Shot.Item.FileName}\n{Shot.Item.Taken:d. M. yyyy H:mm}\nPlays {Format.Duration(Shot.StartMs)} to {Format.Duration(Shot.EndMs)} of the video"
+        : $"{Shot.Item.FileName}\n{Shot.Item.Taken:d. M. yyyy H:mm}";
+}
+
+/// <summary>
+/// The page Memories: who, where, when and how much, and right under it what that gives, in the order it plays.
+/// Every change of a choice builds the proposal again; Play plays exactly what is shown.
+/// </summary>
+public sealed partial class MemoriesViewModel : ObservableObject
+{
+    private readonly LibraryHost _host;
+    private readonly DispatcherTimer _debounce;
+    private readonly HashSet<(long MediaId, int StartMs)> _removed = [];
+    private int _version;
+    private int _seed = Environment.TickCount;
+    /// <summary>Choices are being set from the saved ones or for another place: one build at the end, nothing saved meanwhile.</summary>
+    private bool _setting;
+
+    public ThumbnailLoader Thumbnails { get; }
+
+    /// <summary>The shots to play, as shown, with the photo seconds chosen.</summary>
+    public event Action<IReadOnlyList<Shot>, int>? PlayRequested;
+
+    public MemoriesViewModel(LibraryHost host, ThumbnailLoader thumbnails)
+    {
+        _host = host;
+        Thumbnails = thumbnails;
+        _debounce = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) =>
+        {
+            _debounce!.Stop();
+            _ = BuildAsync();
+        });
+        _debounce.Stop();
+        Places.Add(new MemoriesPlace("The whole library", null, ""));
+        _place = Places[0];
+        Load();
+    }
+
+    // ---- who ----
+
+    public ObservableCollection<MemoriesPerson> Who { get; } = [];
+    /// <summary>The named people not chosen yet.</summary>
+    [ObservableProperty] private List<MemoriesPerson> _canAdd = [];
+    [ObservableProperty] private bool _together;
+    public bool Any { get => !Together; set { if (value) Together = false; } }
+    public bool HasSeveral => Who.Count > 1;
+    public bool HasNobody => Who.Count == 0;
+    public bool HasPeopleToAdd => CanAdd.Count > 0;
+    /// <summary>Nobody has a name yet: said instead of an empty list.</summary>
+    [ObservableProperty] private bool _nobodyNamed;
+
+    /// <summary>Somebody picked in the list of people to add.</summary>
+    public void AddPerson(MemoriesPerson person)
+    {
+        if (Who.All(p => p.Id != person.Id)) Who.Add(person);
+        WhoChanged();
+    }
+
+    [RelayCommand]
+    private void RemovePerson(MemoriesPerson person)
+    {
+        Who.Remove(person);
+        WhoChanged();
+    }
+
+    private void WhoChanged()
+    {
+        OnPropertyChanged(nameof(HasSeveral));
+        OnPropertyChanged(nameof(HasNobody));
+        RefreshPeople();
+        Changed();
+    }
+
+    partial void OnTogetherChanged(bool value)
+    {
+        OnPropertyChanged(nameof(Any));
+        Changed();
+    }
+
+    /// <summary>The names as they are now (renamed, new, forgotten people).</summary>
+    private void RefreshPeople()
+    {
+        var all = _host.People.ListPersons().Select(p => new MemoriesPerson(p.Id, p.Name, p.MediaCount)).ToList();
+        for (var i = Who.Count - 1; i >= 0; i--)
+        {
+            if (all.FirstOrDefault(p => p.Id == Who[i].Id) is { } now)
+            {
+                if (now != Who[i]) Who[i] = now;
+            }
+            else Who.RemoveAt(i);
+        }
+        // Those with the most photos first: they are the ones asked for most.
+        CanAdd = all.Where(p => Who.All(w => w.Id != p.Id)).OrderByDescending(p => p.MediaCount).ThenBy(p => p.Name).ToList();
+        NobodyNamed = all.Count == 0;
+        OnPropertyChanged(nameof(HasPeopleToAdd));
+        OnPropertyChanged(nameof(HasSeveral));
+        OnPropertyChanged(nameof(HasNobody));
+    }
+
+    // ---- where and when ----
+
+    public ObservableCollection<MemoriesPlace> Places { get; } = [];
+    [ObservableProperty] private MemoriesPlace _place;
+
+    partial void OnPlaceChanged(MemoriesPlace value)
+    {
+        // The list being rebuilt pushes null in: the place stays.
+        if (value != null) Changed();
+    }
+
+    private void RefreshPlaces()
+    {
+        var chosen = Place;
+        _setting = true;
+        Places.Clear();
+        Places.Add(new MemoriesPlace("The whole library", null, ""));
+        foreach (var s in _host.Repo.ListSources().Where(s => s.Enabled))
+            Places.Add(new MemoriesPlace(s.Name, s.Id, ""));
+        Place = PlaceOf(chosen.SourceId, chosen.Folder);
+        _setting = false;
+    }
+
+    /// <summary>The place in the list; a folder inside a source is added under it.</summary>
+    private MemoriesPlace PlaceOf(long? sourceId, string folder)
+    {
+        if (Places.FirstOrDefault(p => p.SourceId == sourceId && p.Folder == folder) is { } known) return known;
+        if (Places.FirstOrDefault(p => p.SourceId == sourceId && p.Folder == "") is not { SourceId: not null } source) return Places[0];
+        var place = new MemoriesPlace($"{source.Name} / {folder}", sourceId, folder);
+        Places.Insert(Places.IndexOf(source) + 1, place);
+        return place;
+    }
+
+    [ObservableProperty] private int _minYear = 1990;
+    [ObservableProperty] private int _maxYear = DateTime.Now.Year;
+    [ObservableProperty] private int _fromYear;
+    [ObservableProperty] private int _toYear;
+
+    partial void OnFromYearChanged(int value)
+    {
+        if (ToYear < value && !_setting) ToYear = value;
+        Changed();
+    }
+
+    partial void OnToYearChanged(int value)
+    {
+        if (FromYear > value && !_setting) FromYear = value;
+        Changed();
+    }
+
+    // ---- what, in which order, how much ----
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowBoth), nameof(ShowPhotos), nameof(ShowVideos), nameof(HasPhotos), nameof(HasVideos))]
+    private MemoriesShow _show;
+    public bool ShowBoth { get => Show == MemoriesShow.PhotosAndVideos; set { if (value) Show = MemoriesShow.PhotosAndVideos; } }
+    public bool ShowPhotos { get => Show == MemoriesShow.Photos; set { if (value) Show = MemoriesShow.Photos; } }
+    public bool ShowVideos { get => Show == MemoriesShow.Videos; set { if (value) Show = MemoriesShow.Videos; } }
+    public bool HasPhotos => Show != MemoriesShow.Videos;
+    public bool HasVideos => Show != MemoriesShow.Photos;
+    partial void OnShowChanged(MemoriesShow value) => Changed();
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(OldestFirst), nameof(NewestFirst), nameof(Shuffled))]
+    private MemoriesOrder _order;
+    public bool OldestFirst { get => Order == MemoriesOrder.OldestFirst; set { if (value) Order = MemoriesOrder.OldestFirst; } }
+    public bool NewestFirst { get => Order == MemoriesOrder.NewestFirst; set { if (value) Order = MemoriesOrder.NewestFirst; } }
+    public bool Shuffled { get => Order == MemoriesOrder.Shuffle; set { if (value) Order = MemoriesOrder.Shuffle; } }
+
+    partial void OnOrderChanged(MemoriesOrder value)
+    {
+        // Shuffled anew each time it is chosen.
+        if (value == MemoriesOrder.Shuffle) _seed = Environment.TickCount;
+        Changed();
+    }
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Everything), nameof(PerYear), nameof(InTotal))]
+    private MemoriesLength _length;
+    public bool Everything { get => Length == MemoriesLength.Everything; set { if (value) Length = MemoriesLength.Everything; } }
+    public bool PerYear { get => Length == MemoriesLength.PerYear; set { if (value) Length = MemoriesLength.PerYear; } }
+    public bool InTotal { get => Length == MemoriesLength.InTotal; set { if (value) Length = MemoriesLength.InTotal; } }
+    partial void OnLengthChanged(MemoriesLength value) => Changed();
+
+    [ObservableProperty] private int _perYearMinutes = 3;
+    [ObservableProperty] private int _totalMinutes = 5;
+    [ObservableProperty] private int _photoSeconds = 5;
+    [ObservableProperty] private int _momentSeconds = 12;
+
+    partial void OnPerYearMinutesChanged(int value)
+    {
+        // Setting the number means that length is wanted.
+        if (!_setting) Length = MemoriesLength.PerYear;
+        Changed();
+    }
+
+    partial void OnTotalMinutesChanged(int value)
+    {
+        if (!_setting) Length = MemoriesLength.InTotal;
+        Changed();
+    }
+
+    partial void OnPhotoSecondsChanged(int value) => Changed();
+    partial void OnMomentSecondsChanged(int value) => Changed();
+
+    // ---- the proposal ----
+
+    [ObservableProperty] private ObservableCollection<ShotTile> _shots = [];
+    [ObservableProperty] private string _summary = "";
+    /// <summary>Why there is nothing to play (empty: there is something).</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsEmpty))] private string _emptyText = "";
+    public bool IsEmpty => EmptyText.Length > 0;
+    [ObservableProperty] private bool _hasShots;
+    [ObservableProperty] private bool _working;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasRemoved))] private string _removedText = "";
+    public bool HasRemoved => RemovedText.Length > 0;
+
+    private MemoriesOptions Options() => new()
+    {
+        PersonIds = Who.Select(p => p.Id).ToList(),
+        Together = Together && Who.Count > 1,
+        SourceId = Place.SourceId,
+        Folder = Place.Folder.Length > 0 ? Place.Folder : null,
+        FromYear = FromYear > MinYear ? FromYear : null,
+        ToYear = ToYear < MaxYear ? ToYear : null,
+        Show = Show,
+        Order = Order,
+        Length = Length,
+        PerYearMinutes = Math.Max(1, PerYearMinutes),
+        TotalMinutes = Math.Max(1, TotalMinutes),
+        PhotoSeconds = Math.Max(1, PhotoSeconds),
+        MomentSeconds = Math.Max(3, MomentSeconds),
+    };
+
+    /// <summary>A choice changed: remembered, and the proposal follows in a moment.</summary>
+    private void Changed()
+    {
+        if (_setting) return;
+        _host.Db.SetSettingSoon("memories_options", JsonSerializer.Serialize(Options()));
+        _debounce.Stop();
+        _debounce.Start();
+    }
+
+    private async Task BuildAsync()
+    {
+        var version = ++_version;
+        var options = Options();
+        var seed = _seed;
+        Working = true;
+        MemoriesPlan plan;
+        try
+        {
+            plan = await Task.Run(() => new MemoriesBuilder(_host.Repo, _host.People).Build(options, seed));
+        }
+        catch (Exception e) when (e is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            // The library is busy or being replaced: asked again at the next change.
+            plan = MemoriesPlan.Empty;
+        }
+        if (version != _version) return;
+        Working = false;
+        _leftOut360 = plan.LeftOut360;
+        Shots = new ObservableCollection<ShotTile>(plan.Shots.Where(s => !_removed.Contains((s.Item.Id, s.StartMs))).Select(s => new ShotTile(s)));
+        Summarize();
+    }
+
+    private int _leftOut360;
+
+    /// <summary>What the shots shown come to, or why there are none.</summary>
+    private void Summarize()
+    {
+        var shots = Shots.Select(t => t.Shot).ToList();
+        HasShots = shots.Count > 0;
+        RemovedText = _removed.Count == 0 ? "" : $"Put back the {Format.Count(_removed.Count, "one", "ones")} taken out";
+        var photos = shots.Count(s => !s.IsVideo);
+        var moments = shots.Count - photos;
+        var parts = new List<string>();
+        if (photos > 0) parts.Add(Format.Count(photos, "photo", "photos"));
+        if (moments > 0) parts.Add(Format.Count(moments, "video moment", "video moments"));
+        Summary = shots.Count == 0 ? "" : $"{string.Join(" and ", parts)}, {Format.Span(TimeSpan.FromMilliseconds(shots.Sum(s => (long)s.LengthMs)))}" +
+            (_leftOut360 > 0 ? $"  ({Format.Count(_leftOut360, "360 item", "360 items")} left out: they need looking around)" : "");
+        EmptyText = shots.Count > 0 ? ""
+            : _removed.Count > 0 ? "Everything was taken out."
+            : NobodyNamed && Who.Count == 0 && _host.Repo.Years() == null ? "The library is empty: add a folder with photos and videos first."
+            : Who.Count > 0 ? $"Nothing of {string.Join(Together && Who.Count > 1 ? " with " : " or ", Who.Select(p => p.Name))} in this place and these years."
+            : "Nothing in this place and these years.";
+    }
+
+    [RelayCommand]
+    private void Remove(ShotTile tile)
+    {
+        // Taken out of what is shown (nothing else comes in its place: the list does not jump).
+        _removed.Add((tile.Shot.Item.Id, tile.Shot.StartMs));
+        Shots.Remove(tile);
+        Summarize();
+    }
+
+    [RelayCommand]
+    private void PutBack()
+    {
+        _removed.Clear();
+        _ = BuildAsync();
+    }
+
+    [RelayCommand]
+    private void Play()
+    {
+        if (Shots.Count > 0) PlayRequested?.Invoke(Shots.Select(t => t.Shot).ToList(), Math.Max(1, PhotoSeconds));
+    }
+
+    // ---- opening the page ----
+
+    /// <summary>The choices of the last time.</summary>
+    private void Load()
+    {
+        MemoriesOptions? saved = null;
+        try
+        {
+            if (_host.Db.GetSetting("memories_options") is { Length: > 0 } json) saved = JsonSerializer.Deserialize<MemoriesOptions>(json);
+        }
+        catch (JsonException)
+        {
+            // Written by another version: the choices start anew.
+        }
+        _setting = true;
+        var o = saved ?? new MemoriesOptions();
+        var names = _host.People.ListPersons().ToDictionary(p => p.Id);
+        foreach (var id in o.PersonIds)
+            if (names.TryGetValue(id, out var p)) Who.Add(new MemoriesPerson(p.Id, p.Name, p.MediaCount));
+        Together = o.Together;
+        Show = o.Show;
+        Order = o.Order;
+        Length = o.Length;
+        PerYearMinutes = o.PerYearMinutes;
+        TotalMinutes = o.TotalMinutes;
+        PhotoSeconds = o.PhotoSeconds;
+        MomentSeconds = o.MomentSeconds;
+        _savedPlace = (o.SourceId, o.Folder ?? "");
+        _savedYears = (o.FromYear, o.ToYear);
+        _setting = false;
+    }
+
+    private (long? SourceId, string Folder)? _savedPlace;
+    private (int? From, int? To)? _savedYears;
+
+    /// <summary>
+    /// The page is shown: the people, places and years of the library as they are now, and the proposal for the
+    /// choices. With a person: the memories of that person; with a folder: of that folder (nobody chosen, a few
+    /// minutes of the best of it).
+    /// </summary>
+    public void Open(long? personId = null, long? sourceId = null, string? folder = null)
+    {
+        _setting = true;
+        RefreshPeople();
+        RefreshPlaces();
+        _setting = true;
+        var years = _host.Repo.Years() ?? (DateTime.Now.Year, DateTime.Now.Year);
+        // The years not narrowed follow the library; narrowed ones stay as chosen.
+        var fromOpen = FromYear <= MinYear || FromYear == 0;
+        var toOpen = ToYear >= MaxYear || ToYear == 0;
+        (MinYear, MaxYear) = years;
+        if (_savedYears is { } saved)
+        {
+            (fromOpen, toOpen) = (saved.From == null, saved.To == null);
+            if (saved.From is { } f) FromYear = f;
+            if (saved.To is { } t) ToYear = t;
+            _savedYears = null;
+        }
+        if (fromOpen) FromYear = MinYear;
+        if (toOpen) ToYear = MaxYear;
+        FromYear = Math.Clamp(FromYear, MinYear, MaxYear);
+        ToYear = Math.Clamp(ToYear, FromYear, MaxYear);
+        if (_savedPlace is { } place)
+        {
+            Place = PlaceOf(place.SourceId, place.Folder);
+            _savedPlace = null;
+        }
+        if (personId is { } id && _host.People.ListPersons().FirstOrDefault(p => p.Id == id) is { } person)
+        {
+            Who.Clear();
+            Who.Add(new MemoriesPerson(person.Id, person.Name, person.MediaCount));
+            RefreshPeople();
+        }
+        if (sourceId is { } source)
+        {
+            Who.Clear();
+            RefreshPeople();
+            Place = PlaceOf(source, folder ?? "");
+            (FromYear, ToYear) = (MinYear, MaxYear);
+            Length = MemoriesLength.InTotal;
+            TotalMinutes = 3;
+        }
+        _setting = false;
+        _host.Db.SetSettingSoon("memories_options", JsonSerializer.Serialize(Options()));
+        _ = BuildAsync();
+    }
+}

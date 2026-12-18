@@ -50,25 +50,44 @@ public static class InterestingMoments
     }
 
     /// <summary>The videos with at least one moment, the best first.</summary>
-    public static List<VideoInterest> Find(Database db)
+    public static List<VideoInterest> Find(Database db) => Find(db, null, null);
+
+    /// <summary>An IN list longer than this is not given to SQLite: the rows are picked here instead.</summary>
+    private const int MaxInList = 500;
+
+    /// <summary>
+    /// The same for a part of the library: only the moments of these people (any of them; null: everybody named),
+    /// only in these videos (null: all).
+    /// </summary>
+    public static List<VideoInterest> Find(Database db, IReadOnlyCollection<long>? personIds, IReadOnlyCollection<long>? mediaIds)
     {
+        if (personIds is { Count: 0 } || mediaIds is { Count: 0 }) return [];
+        var inSql = mediaIds is { Count: <= MaxInList };
+        var p = new DynamicParameters();
+        if (personIds != null) p.Add("personIds", personIds);
+        if (inSql) p.Add("mediaIds", mediaIds);
         List<Row> rows;
         using (var c = db.Open())
         {
             // The path of every track that has a name (a person the user named and did not hide).
-            rows = c.Query<Row>("""
+            rows = c.Query<Row>($"""
                 SELECT tb.media_id AS MediaId, tb.track AS Track, tb.time_ms AS TimeMs, tb.h AS H,
                        nt.person_id AS PersonId, COALESCE(m.duration_ms, 0) AS DurationMs,
                        m.quick_hash AS QuickHash, m.size AS Size, s.kind='local' AS Local
                 FROM track_box tb
                 JOIN (SELECT d.track, MIN(d.person_id) AS person_id FROM detection d
                       JOIN person p ON p.id=d.person_id AND p.hidden=0
-                      WHERE d.track IS NOT NULL GROUP BY d.track) nt ON nt.track=tb.track
+                      WHERE d.track IS NOT NULL {(personIds == null ? "" : "AND d.person_id IN @personIds")} GROUP BY d.track) nt ON nt.track=tb.track
                 JOIN media m ON m.id=tb.media_id
                 JOIN source s ON s.id=m.source_id
-                WHERE m.kind=2 AND m.missing=0 AND s.enabled=1
+                WHERE m.kind=2 AND m.missing=0 AND s.enabled=1 {(inSql ? "AND tb.media_id IN @mediaIds" : "")}
                 ORDER BY tb.media_id, tb.track, tb.time_ms
-                """).ToList();
+                """, p).ToList();
+        }
+        if (mediaIds != null && !inSql)
+        {
+            var wanted = mediaIds as IReadOnlySet<long> ?? mediaIds.ToHashSet();
+            rows.RemoveAll(r => !wanted.Contains(r.MediaId));
         }
         var result = new List<(VideoInterest Video, Row First)>();
         foreach (var video in rows.GroupBy(r => r.MediaId))

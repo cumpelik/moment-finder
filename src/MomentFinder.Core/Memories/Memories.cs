@@ -1,0 +1,73 @@
+using MomentFinder.Library;
+
+namespace MomentFinder.Memories;
+
+public enum MemoriesShow
+{
+    PhotosAndVideos,
+    Photos,
+    Videos,
+}
+
+public enum MemoriesOrder
+{
+    OldestFirst,
+    NewestFirst,
+    Shuffle,
+}
+
+public enum MemoriesLength
+{
+    /// <summary>Every photo and every moment found.</summary>
+    Everything,
+    /// <summary>About PerYearMinutes of each year: the best of it, spread over the year.</summary>
+    PerYear,
+    /// <summary>About TotalMinutes altogether: the best, spread over the days.</summary>
+    InTotal,
+}
+
+/// <summary>What the user asked to see: who, where, when, what of it and how much.</summary>
+public sealed record MemoriesOptions
+{
+    /// <summary>The people it is about; nobody: everything in the place and the years.</summary>
+    public IReadOnlyList<long> PersonIds { get; init; } = [];
+    /// <summary>With several people: only where all of them are together (otherwise any of them).</summary>
+    public bool Together { get; init; }
+    public long? SourceId { get; init; }
+    /// <summary>With SourceId: only this folder of the source and the folders in it.</summary>
+    public string? Folder { get; init; }
+    public int? FromYear { get; init; }
+    /// <summary>The last year, the whole of it.</summary>
+    public int? ToYear { get; init; }
+    public MemoriesShow Show { get; init; }
+    public MemoriesOrder Order { get; init; }
+    public MemoriesLength Length { get; init; }
+    public int PerYearMinutes { get; init; } = 3;
+    public int TotalMinutes { get; init; } = 5;
+    /// <summary>How long a photo stays.</summary>
+    public int PhotoSeconds { get; init; } = 5;
+    /// <summary>The longest a single moment of a video plays (its middle is taken when it is longer).</summary>
+    public int MomentSeconds { get; init; } = 12;
+}
+
+public enum ShotKind
+{
+    Photo,
+    Video,
+}
+
+/// <summary>
+/// One thing shown: a photo for a few seconds (StartMs 0, EndMs how long it stays), or a part of a video.
+/// Worth (0..1) says how much it is worth showing when not everything fits.
+/// </summary>
+public sealed record Shot(MediaItem Item, int StartMs, int EndMs, double Worth, ShotKind Kind)
+{
+    public int LengthMs => EndMs - StartMs;
+    public bool IsVideo => Kind == ShotKind.Video;
+}
+
+/// <summary>The shots in the order they play, how long they take together, and what was left out and why.</summary>
+public sealed record MemoriesPlan(IReadOnlyList<Shot> Shots, long TotalMs, int LeftOut360)
+{
+    public static readonly MemoriesPlan Empty = new([], 0, 0);
+}
