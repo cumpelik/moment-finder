@@ -63,6 +63,20 @@ public class PlayQueueTests
     }
 
     [Fact]
+    public void OneWorthWaitingForIsNeverLeftOut()
+    {
+        // A view of a 360 video being made: whatever is quick plays meanwhile, and it comes when it is made.
+        var q = new PlayQueue<string>(["view", "local1", "local2", "local3"], s => s == "view");
+        bool Quick(string s) => s.StartsWith("local");
+        Assert.Equal("local1", q.Take(_ => false, Quick, true, out _));
+        Assert.Equal("local2", q.Take(_ => false, Quick, true, out _));
+        Assert.Equal("local3", q.Take(_ => false, Quick, true, out _));
+        Assert.Empty(q.Dropped);
+        Assert.Equal("view", q.Take(s => s == "view", Quick, false, out var prepared));
+        Assert.True(prepared);
+    }
+
+    [Fact]
     public void NothingThatCanPlayMeansWaiting()
     {
         var q = Queue("cloud1", "cloud2");

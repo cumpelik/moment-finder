@@ -32,7 +32,7 @@ public sealed class ShotTile(Shot shot)
     /// </summary>
     public TileViewModel Tile { get; } = new(shot.Item, shot.IsVideo && shot.Item.Remote == null ? shot.StartMs + Math.Min(1000, shot.LengthMs / 2) : 0);
     public bool IsVideo => Shot.IsVideo;
-    /// <summary>A view of a 360 video that follows somebody: made only into a video (Make a video), the show skips it.</summary>
+    /// <summary>A view of a 360 video that follows somebody: made when it is played or a video is made of it.</summary>
     public bool Is360 => Shot.Is360;
     public string When => Shot.Item.Taken.ToString("d. M. yyyy");
     /// <summary>How long it plays; a video also says how long it is, so a cut of a long video does not look like all of it.</summary>
@@ -359,8 +359,8 @@ public sealed partial class MemoriesViewModel : ObservableObject
             notes.Add($"in {Format.Count(_notLooked360, "360 video", "360 videos")} the people are not looked for yet (What is going on says how far): " +
                       (Who.Count == 0 ? "a view ahead until then" : "nobody to follow in them yet"));
         if (_nameless360 > 0) notes.Add($"in {Format.Count(_nameless360, "360 video", "360 videos")} nobody has a name yet: whoever is there for a while is followed (named in Who is this?, they can be chosen)");
-        var views = shots.Count(s => s.Is360);
-        if (views > 0) notes.Add($"{views} from 360 videos only in Make a video");
+        var views = shots.Count(s => s.Is360 && _host.Views360.Ready(s.Item, MovieShot.Of(s)) == null);
+        if (views > 0) notes.Add($"{Format.Count(views, "view of a 360 video is", "views of 360 videos are")} made when you play or make a video (a minute or so each, kept then)");
         Summary = shots.Count == 0 ? "" : $"{string.Join(" and ", parts)}, {Format.Span(TimeSpan.FromMilliseconds(shots.Sum(s => (long)s.LengthMs)))}";
         // Why something may be missing: under the summary, also when there is nothing.
         NotesText = notes.Count == 0 ? "" : string.Concat(notes.Select(n => char.ToUpperInvariant(n[0]) + n[1..] + ". "));
@@ -402,11 +402,8 @@ public sealed partial class MemoriesViewModel : ObservableObject
     [RelayCommand]
     private void Play()
     {
-        // The views of 360 videos are made when a video is made of them (minutes each): the show plays the rest.
-        var shots = Shots.Select(t => t.Shot).Where(s => !s.Is360).ToList();
-        LeftOutText = shots.Count == 0 && Shots.Count > 0
-            ? "The views of 360 videos are only in a video you make: Make a video."
-            : "";
+        var shots = Shots.Select(t => t.Shot).ToList();
+        LeftOutText = "";
         if (shots.Count > 0) PlayRequested?.Invoke(shots);
     }
 

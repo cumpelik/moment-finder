@@ -1,0 +1,163 @@
+using System.Security.Cryptography;
+using System.Text;
+using MomentFinder.Cloud;
+using MomentFinder.Library;
+using MomentFinder.Media;
+using MomentFinder.People;
+
+namespace MomentFinder.Memories;
+
+/// <summary>
+/// The views of 360 videos that follow people (Cut360 along Follow360), made once and kept: the show plays them as
+/// ordinary videos, a video made of the same shots takes them as they are. A view asked for twice at the same time
+/// (the show and a video being made) is made once.
+/// </summary>
+public sealed class Views360(PeopleRepository people, string cacheDir)
+{
+    /// <summary>Changed when the look of the views changes: views made before are made again.</summary>
+    private const string Look = "1";
+    /// <summary>The views kept: the least recently used go when there are more.</summary>
+    private const long CacheLimit = 6L << 30;
+
+    private readonly Dictionary<string, Task<string>> _making = [];
+    private readonly Dictionary<string, double> _progress = [];
+
+    /// <summary>Where the view of a shot is (made or not).</summary>
+    public string PathOf(MediaItem item, MovieShot shot)
+    {
+        var frames = MovieRenderer.FramesOf(shot.EndMs - shot.StartMs);
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"{Look}|{item.Id}:{item.Size}:{item.Mtime}:{shot.StartMs}:{frames}:{shot.Track}:{string.Join(',', shot.PersonIds ?? [])}")), 0, 6).ToLowerInvariant();
+        return Path.Combine(cacheDir, $"{item.Id}_{shot.StartMs}_{key}.mp4");
+    }
+
+    /// <summary>The view if it is made already.</summary>
+    public string? Ready(MediaItem item, MovieShot shot)
+    {
+        var path = PathOf(item, shot);
+        if (!File.Exists(path)) return null;
+        try { File.SetLastAccessTimeUtc(path, DateTime.UtcNow); } catch (IOException) { }
+        return path;
+    }
+
+    /// <summary>How far the view of a shot is being made (0..1); null when it is not being made now.</summary>
+    public double? Progress(MediaItem item, MovieShot shot)
+    {
+        lock (_making) return _progress.TryGetValue(PathOf(item, shot), out var p) ? p : null;
+    }
+
+    /// <summary>Who a view follows, by name.</summary>
+    public string Who(MovieShot shot)
+    {
+        var names = shot.PersonIds is { Count: > 0 } ids
+            ? people.ListPersons(includeHidden: true).Where(p => ids.Contains(p.Id)).Select(p => p.Name).ToList()
+            : [];
+        return names.Count > 0 ? string.Join(" and ", names) : shot.Track != null ? "somebody" : "the way ahead";
+    }
+
+    /// <summary>
+    /// The view of a shot, made when it is not there yet: read from the original when it is on this computer
+    /// (sharpest), else from its playing copy, else (prepare) the original is downloaded first. said tells what
+    /// is done (downloading, how far). Throws MovieException when it cannot be made.
+    /// </summary>
+    public Task<string> GetAsync(MediaItem item, MovieShot shot, bool prepare, Action<string>? said, CancellationToken ct)
+    {
+        var path = PathOf(item, shot);
+        lock (_making)
+        {
+            if (File.Exists(path)) return Task.FromResult(path);
+            if (_making.TryGetValue(path, out var running)) return running;
+            var task = Task.Run(async () =>
+            {
+                try
+                {
+                    await MakeAsync(item, shot, prepare, path, said, ct);
+                    return path;
+                }
+                finally
+                {
+                    lock (_making)
+                    {
+                        _making.Remove(path);
+                        _progress.Remove(path);
+                    }
+                }
+            }, CancellationToken.None);
+            _making[path] = task;
+            _progress[path] = 0;
+            return task;
+        }
+    }
+
+    private async Task MakeAsync(MediaItem item, MovieShot shot, bool prepare, string path, Action<string>? said, CancellationToken ct)
+    {
+        Cut360.Source? source = null;
+        var original = await Task.Run(() => MediaFiles.LocalNow(item), ct);
+        if (original != null && File.Exists(original)) source = await Cut360.OriginalAsync(original, ct);
+        else if (Proxy360.Ready(item) is { } copy) source = await Cut360.CopyAsync(copy, ct);
+        else if (prepare && item.Remote != null)
+        {
+            var downloaded = await MediaFiles.LocalPathAsync(item, ct, progress: new Said<Rclone.CopyProgress>(p =>
+                said?.Invoke($"Downloading the 360 video {item.FileName}: {p.Text}")));
+            source = await Cut360.OriginalAsync(downloaded, ct);
+        }
+        else if (item.Remote != null) throw new MovieException("the 360 video is not ready: it is only in the cloud");
+        if (source == null) throw new MovieException("the 360 video does not open");
+        Directory.CreateDirectory(cacheDir);
+        var name = Who(shot);
+        var frames = MovieRenderer.FramesOf(shot.EndMs - shot.StartMs);
+        var (ok, errors) = await Cut360.RenderAsync(source, shot.StartMs / 1000.0, Cameras(item, shot, frames), path,
+            new Said<double>(p =>
+            {
+                lock (_making) _progress[path] = p;
+                said?.Invoke($"Following {name} in the 360 video {item.FileName}: {p * 100:0} %");
+            }), ct);
+        if (!ok)
+        {
+            var line = errors.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "";
+            throw new MovieException("its view could not be made: " + (line.Length > 300 ? line[..300] : line));
+        }
+        Trim();
+    }
+
+    /// <summary>
+    /// Where the view looks in each picture of a 360 shot: after the shot's person (their track; another track of
+    /// theirs when the analysis was made again), with the other named people near them in the picture too.
+    /// </summary>
+    private List<Camera> Cameras(MediaItem item, MovieShot shot, int frames)
+    {
+        var named = people.NamedTracks(item.Id);
+        // The followed track (also of somebody without a name), and the named people who may come near.
+        var paths = people.TrackPaths(item.Id).Where(b => named.ContainsKey(b.Track) || b.Track == shot.Track).GroupBy(b => b.Track)
+            .Where(g => g.Any(b => b.TimeMs >= shot.StartMs - 2000 && b.TimeMs <= shot.EndMs + 2000))
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var order = paths.Keys.ToList();
+        var lead = shot.Track is { } track && paths.ContainsKey(track) ? order.IndexOf(track)
+            : order.FindIndex(t => named.TryGetValue(t, out var who) && shot.PersonIds?.Contains(who) == true);
+        var interval = PeopleAnalyzer.FrameIntervalMs(item.DurationMs ?? 0);
+        return Follow360.Path(order.Select(t => new Follow360.PersonPath(paths[t])).ToList(), shot.StartMs, frames, MovieRenderer.Fps, interval, lead);
+    }
+
+    private void Trim()
+    {
+        try
+        {
+            long total = 0;
+            foreach (var f in new DirectoryInfo(cacheDir).GetFiles("*.mp4").OrderByDescending(f => f.LastAccessTimeUtc))
+            {
+                total += f.Length;
+                if (total > CacheLimit) f.Delete();
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Trimmed the next time.
+        }
+    }
+
+    /// <summary>Progress said on the thread that reports it.</summary>
+    private sealed class Said<T>(Action<T> say) : IProgress<T>
+    {
+        public void Report(T value) => say(value);
+    }
+}

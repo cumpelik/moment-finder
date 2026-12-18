@@ -30,6 +30,8 @@ public sealed class LibraryHost : IDisposable
     public MirrorScheduler Mirrors { get; }
     /// <summary>What the user asked to be done in the folders in the cloud: uploads, moves, deletes.</summary>
     public CloudJobs Jobs { get; }
+    /// <summary>The views of 360 videos that follow people: made once for the show and for the movies.</summary>
+    public MomentFinder.Memories.Views360 Views360 { get; }
     /// <summary>The movies the user asked to be made of the shots of Memories.</summary>
     public MomentFinder.Memories.MovieJobs Movies { get; }
     /// <summary>The library shared with the other computers that use it: changes go out and come in.</summary>
@@ -81,7 +83,12 @@ public sealed class LibraryHost : IDisposable
         Activity = new ActivityLog(Db);
         Indexer.Log = Mirrors.Log = Jobs.Log = Sync.Log = Activity;
         People = new PeopleRepository(Db);
-        Movies = new MomentFinder.Memories.MovieJobs(Paths, Db, new MomentFinder.Memories.MovieRenderer(Repo, People) { VideoStream = Cloud.Streams.UrlAsync })
+        Views360 = new MomentFinder.Memories.Views360(People, Path.Combine(Paths.CacheDir, "views360"));
+        Movies = new MomentFinder.Memories.MovieJobs(Paths, Db, new MomentFinder.Memories.MovieRenderer(Repo, People)
+        {
+            VideoStream = Cloud.Streams.UrlAsync,
+            Views = Views360,
+        })
         {
             Log = Activity,
         };

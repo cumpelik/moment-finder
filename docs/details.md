@@ -77,7 +77,9 @@ its first picture, silent) and the two change places with a short fade. A file t
 when its turn comes lets another shot play in its place and comes right after it; one that is late twice is
 left out, and the page says which ones were. A cloud that does not answer at all for a while (its gate did
 not start) leaves the shots where they are: the show waits and says so, then goes on. 360 photos are not in
-Memories; the views of 360 videos (below) are only in a video you make, the show skips them.
+Memories. The views of 360 videos (below) are made while the show plays, one after another in the order they
+come (the rest plays meanwhile, the bar says how far the next view is); they are kept, so the next show and a
+video made of the same shots take them at once.
 
 Music from the folder chosen on the page plays under the show too (a switch on the page and in the show's
 bar, the key M): the pieces in a new order each time. A slider (Voices to Music, on the page and in the bar)

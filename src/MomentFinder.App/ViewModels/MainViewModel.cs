@@ -38,6 +38,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public MemoriesViewModel Memories { get; }
     /// <summary>The movies being made of the shots of Memories.</summary>
     public MovieJobsViewModel Movies { get; }
+    /// <summary>The views of 360 videos that follow people: made once for the show and the movies.</summary>
+    public Views360 Views360 => _host.Views360;
     /// <summary>What is going on in the background, as a page in place of the photos.</summary>
     public bool IsActivityMode => CurrentScope?.Kind == SidebarKind.Activity;
     /// <summary>The page shows photos (or a person's faces) and says how many: not Who is this, the review, What is going on.</summary>

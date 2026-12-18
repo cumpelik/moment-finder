@@ -117,8 +117,11 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         _balance = balance;
         HasMusic = musicFolder != null;
         _shots = shots;
-        _queue = new PlayQueue<Shot>(shots);
+        // A view of a 360 video is made while the show plays (a minute or so): it comes later, never left out for it.
+        _queue = new PlayQueue<Shot>(shots, s => s.Is360);
         _main = main;
+        _views = main.Views360;
+        _prepare360 = main.Memories.Prepare360;
         _volume = main.Volume;
         _front = StageA;
         _back = StageB;
@@ -133,7 +136,56 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         EnsureBack();
         _tick.Start();
         Log($"start {_shots.Count} shots");
+        if (_shots.Any(s => s.Is360)) _ = MakeViewsAsync();
     }
+
+    // ---- the views of 360 videos ----
+
+    private readonly Views360 _views;
+    private readonly bool _prepare360;
+    /// <summary>Views that could not be made: not tried again in this show.</summary>
+    private readonly HashSet<Shot> _noView = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// The views of the 360 shots are made one after another in the order they come, while the show plays the rest;
+    /// kept, so the next show and a video made of them take them at once.
+    /// </summary>
+    private async Task MakeViewsAsync()
+    {
+        while (!_disposed)
+        {
+            var next = (_awaiting is { Is360: true } a && !_noView.Contains(a) && !Quick(a) ? [a] : _queue.Ahead(int.MaxValue))
+                .FirstOrDefault(s => s.Is360 && !_noView.Contains(s) && !Quick(s));
+            if (next == null)
+            {
+                // Everything made (or Previous brings back one that is): looked at again in a while.
+                try { await Task.Delay(1000, _closing.Token); } catch (OperationCanceledException) { return; }
+                if (_queue.IsDone) return;
+                continue;
+            }
+            try
+            {
+                await _views.GetAsync(next.Item, MovieShot.Of(next), _prepare360, null, _closing.Token);
+                Log($"view made: {next.Item.FileName} {next.StartMs}");
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception e) when (e is MovieException or IOException or RcloneException or InvalidOperationException)
+            {
+                Log($"no view of {next.Item.FileName}: {e.Message}");
+                _noView.Add(next);
+                Dispatcher.UIThread.Post(() => _queue.Drop(next));
+            }
+        }
+    }
+
+    /// <summary>What the waiting is for, when it is a view of a 360 video being made.</summary>
+    private string? Making(Shot shot) =>
+        shot.Is360 && _views.Progress(shot.Item, MovieShot.Of(shot)) is { } p
+            ? $"Preparing the 360 view of {_views.Who(MovieShot.Of(shot))}: {p * 100:0} %"
+            : shot.Is360 ? "Preparing the 360 view..." : null;
 
     // ---- the music under the show ----
 
@@ -215,7 +267,8 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         if (_awaiting != null)
         {
             // Asked for and never ready (a file that opens but shows nothing): the show goes on without it.
-            if (_awaitingFor.ElapsedMilliseconds >= GiveUpMs && Quick(_awaiting)) Failed(_back, _awaiting);
+            if (StuckSince(_awaiting) >= GiveUpMs) Failed(_back, _awaiting);
+            if (Making(_awaiting) is { } making) Notice = making;
             return;
         }
         if (_current != null)
@@ -239,9 +292,13 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
                 if (_current == null || _late.ElapsedMilliseconds >= HoldMs) Finish();
                 return;
             }
-            if (_queue.Next is { } due && Quick(due))
+            if (_queue.Next is { Is360: true } view && !Quick(view))
             {
-                if (_late.ElapsedMilliseconds >= GiveUpMs) Failed(_back, due);
+                if (_current == null || _late.ElapsedMilliseconds >= 1000) Notice = Making(view) ?? "";
+            }
+            else if (_queue.Next is { } due && Quick(due))
+            {
+                if (StuckSince(due) >= GiveUpMs) Failed(_back, due);
             }
             else if (_cloudSilent && _late.ElapsedMilliseconds >= SayWaitMs) Notice = "The cloud does not answer yet. Still trying...";
             else if (_current == null && _late.ElapsedMilliseconds >= SayFirstWaitMs) Notice = "Getting the first one from the cloud...";
@@ -271,8 +328,26 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         if (!_fading && ReferenceEquals(_back.Shot, shot) && _back.Ready) Swap();
     }
 
+    private Shot? _quickShot;
+    private readonly Stopwatch _quickFor = new();
+
+    /// <summary>
+    /// How long a shot that should be ready in a moment (Quick) has not become ready: counted from when it became
+    /// quick (a view of a 360 video just made, a file just fetched), not from when it was asked for.
+    /// </summary>
+    private long StuckSince(Shot shot)
+    {
+        if (!Quick(shot)) return 0;
+        if (!ReferenceEquals(_quickShot, shot))
+        {
+            _quickShot = shot;
+            _quickFor.Restart();
+        }
+        return _quickFor.ElapsedMilliseconds;
+    }
+
     /// <summary>A file on this computer (or fetched from the cloud already) is ready in a moment.</summary>
-    private static bool Quick(Shot shot) => MediaFiles.IsLocal(shot.Item);
+    private bool Quick(Shot shot) => shot.Is360 ? _views.Ready(shot.Item, MovieShot.Of(shot)) != null : MediaFiles.IsLocal(shot.Item);
 
     /// <summary>The prepared stage comes on screen over the current one; the one that was on screen is freed after the fade.</summary>
     private void Swap()
@@ -404,6 +479,32 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
     private async Task PrepareVideoAsync(MemoriesStage stage, Shot shot, int version)
     {
         string? path = null;
+        long startMs = shot.StartMs;
+        if (shot.Is360)
+        {
+            // Its view: made already, or as soon as it is (the views are made in order, MakeViewsAsync).
+            try
+            {
+                await VideoPlayer.LoadAsync();
+                path = await _views.GetAsync(shot.Item, MovieShot.Of(shot), _prepare360, null, _closing.Token);
+                startMs = 0;
+            }
+            catch (Exception e) when (e is MovieException or IOException or RcloneException or OperationCanceledException or InvalidOperationException)
+            {
+                // Left out below.
+            }
+            if (_disposed || stage.Version != version) return;
+            if (path == null)
+            {
+                Failed(stage, shot);
+                return;
+            }
+            stage.Video ??= CreatePlayer(stage);
+            stage.Picture = null;
+            stage.Rotation = 0;
+            stage.Video.Prepare(path, startMs);
+            return;
+        }
         while (true)
         {
             try

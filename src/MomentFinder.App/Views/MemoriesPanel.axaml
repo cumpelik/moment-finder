@@ -282,7 +282,7 @@
                                     <TextBlock Classes="muted small" Text="{Binding When}" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3">
                                         <mi:MaterialIcon Kind="Rotate360" Width="13" Height="13" IsVisible="{Binding Is360}"
-                                                         ToolTip.Tip="A view of a 360 video that follows the person: only in the video you make" />
+                                                         ToolTip.Tip="A view of a 360 video that follows the person: made when it is played or a video is made" />
                                         <mi:MaterialIcon Kind="Play" Width="12" Height="12" IsVisible="{Binding IsVideo}" />
                                         <TextBlock Classes="muted small" Text="{Binding Length}" />
                                     </StackPanel>

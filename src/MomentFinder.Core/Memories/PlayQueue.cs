@@ -17,7 +17,14 @@ public sealed class PlayQueue<T> where T : class
     private readonly List<T> _played = [];
     private readonly Dictionary<T, int> _misses = new(ReferenceEqualityComparer.Instance);
 
-    public PlayQueue(IEnumerable<T> shots) => _pending = shots.ToList();
+    private readonly Func<T, bool>? _patient;
+
+    /// <param name="patient">Shots worth waiting for (made while the show plays): never left out for being late, they come later.</param>
+    public PlayQueue(IEnumerable<T> shots, Func<T, bool>? patient = null)
+    {
+        _pending = shots.ToList();
+        _patient = patient;
+    }
 
     /// <summary>The one on screen.</summary>
     public T? Current => _played.Count > 0 ? _played[^1] : null;
@@ -63,6 +70,7 @@ public sealed class PlayQueue<T> where T : class
                     break;
                 }
             if (other < 0) return null;
+            if (_patient?.Invoke(first) == true) return Show(other);
             var misses = _misses.GetValueOrDefault(first) + 1;
             _misses[first] = misses;
             if (misses >= MaxMisses)
