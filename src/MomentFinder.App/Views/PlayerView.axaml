@@ -5,6 +5,12 @@
              xmlns:views="clr-namespace:MomentFinder.App.Views"
              x:Class="MomentFinder.App.Views.PlayerView"
              x:DataType="vm:PlayerViewModel">
+    <UserControl.Resources>
+        <!-- The time line's knob: small, the line under it stays the thing you look at -->
+        <x:Double x:Key="SliderHorizontalThumbWidth">14</x:Double>
+        <x:Double x:Key="SliderHorizontalThumbHeight">14</x:Double>
+        <CornerRadius x:Key="SliderThumbCornerRadius">7</CornerRadius>
+    </UserControl.Resources>
     <UserControl.Styles>
         <!-- A click on a control must not take the keyboard: Space stays play / pause, not that button -->
         <Style Selector="Button, ToggleButton">
@@ -144,7 +150,7 @@
             </Border.Transitions>
             <StackPanel Spacing="6">
                 <!-- What the boxes are for and what an answer did: in the bar, so it never lies over a name -->
-                <TextBlock Text="{Binding PeopleHint}" IsVisible="{Binding ShowPeople}" FontSize="14" TextWrapping="Wrap"
+                <TextBlock Text="{Binding PeopleHint}" IsVisible="{Binding ShowPeople}" FontSize="14" TextWrapping="Wrap" Effect="drop-shadow(0 1 3 #E0000000)"
                            HorizontalAlignment="Center" TextAlignment="Center" />
                 <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsVideo}">
                     <Slider x:Name="SeekBar" Minimum="0" Maximum="{Binding VideoLength}" Value="{Binding VideoPosition, Mode=OneWay}"
@@ -192,10 +198,21 @@
                                 <mi:MaterialIcon Kind="VolumeOff" IsVisible="{Binding IsMuted}" />
                             </Panel>
                         </Button>
-                        <Slider Minimum="0" Maximum="100" Value="{Binding Volume}" Width="70" VerticalAlignment="Center" Focusable="False" />
+                        <!-- The volume is white: blue stays for the time line, the thing you look at -->
+                        <Slider Minimum="0" Maximum="100" Value="{Binding Volume}" Width="70" VerticalAlignment="Center" Focusable="False">
+                            <Slider.Resources>
+                                <SolidColorBrush x:Key="SliderTrackValueFill" Color="White" />
+                                <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="White" />
+                                <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="White" />
+                            </Slider.Resources>
+                        </Slider>
                         <Border Classes="divider" />
-                        <Button Classes.active="{Binding IsSlowOrFast}" MinWidth="46" ToolTip.Tip="Speed: slow motion ([ slower, ] faster)">
-                            <TextBlock Text="{Binding RateText}" />
+                        <!-- The arrow says it opens a list of speeds -->
+                        <Button Classes.active="{Binding IsSlowOrFast}" ToolTip.Tip="Speed: slow motion ([ slower, ] faster)">
+                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                <TextBlock Text="{Binding RateText}" VerticalAlignment="Center" />
+                                <mi:MaterialIcon Kind="ChevronDown" Width="16" Height="16" />
+                            </StackPanel>
                             <Button.Flyout>
                                 <MenuFlyout>
                                     <MenuItem Header="0.1×" Command="{Binding SetRateCommand}" CommandParameter="0.1" />
@@ -215,7 +232,7 @@
                             </StackPanel>
                         </ToggleButton>
                         <ComboBox ItemsSource="{Binding MomentChoices}" SelectedItem="{Binding MomentChoice}" IsVisible="{Binding ShowMomentChoices}"
-                                  VerticalAlignment="Center" MinWidth="150" Focusable="False" Margin="6,0,0,0"
+                                  VerticalAlignment="Center" Focusable="False" Margin="2,0,0,0"
                                   ToolTip.Tip="What the videos play: whole, or only the moments of someone" />
                         <Border Classes="divider" />
                         <ToggleButton IsChecked="{Binding Study}" Classes.active="{Binding Study}"

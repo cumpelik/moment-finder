@@ -239,9 +239,16 @@
     </Style>
 
     <!-- Player overlay -->
+    <!-- The bar at the bottom of the viewer: no grey block, it fades out of the picture -->
     <Style Selector="Border.overlay">
-        <Setter Property="Background" Value="#C0000000" />
-        <Setter Property="Padding" Value="16,10" />
+        <Setter Property="Background">
+            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                <GradientStop Offset="0" Color="#00000000" />
+                <GradientStop Offset="0.45" Color="#99000000" />
+                <GradientStop Offset="1" Color="#D9000000" />
+            </LinearGradientBrush>
+        </Setter>
+        <Setter Property="Padding" Value="16,34,16,10" />
     </Style>
     <!-- The bar at the top of the viewer: fades into the picture -->
     <Style Selector="Border.overlay.top">
@@ -259,14 +266,55 @@
     <Style Selector="Border.overlay mi|MaterialIcon">
         <Setter Property="Foreground" Value="White" />
     </Style>
-    <Style Selector="Border.overlay Button">
+    <Style Selector="Border.overlay Button, Border.overlay ToggleButton">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Padding" Value="6" />
+        <Setter Property="Padding" Value="7,6" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Foreground" Value="White" />
     </Style>
-    <Style Selector="Border.overlay Button mi|MaterialIcon">
-        <Setter Property="Width" Value="22" />
-        <Setter Property="Height" Value="22" />
+    <!-- On the picture the buttons are plain: a light patch under the pointer, a switched on one in orange -->
+    <Style Selector="Border.overlay Button:pointerover /template/ ContentPresenter, Border.overlay ToggleButton:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#26FFFFFF" />
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Border.overlay Button:pressed /template/ ContentPresenter, Border.overlay ToggleButton:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="#40FFFFFF" />
+    </Style>
+    <Style Selector="Border.overlay ToggleButton /template/ ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Border.overlay ToggleButton:checked /template/ ContentPresenter">
+        <Setter Property="Background" Value="#26F59E0B" />
+        <Setter Property="Foreground" Value="#F59E0B" />
+    </Style>
+    <Style Selector="Border.overlay ToggleButton:checked mi|MaterialIcon">
+        <Setter Property="Foreground" Value="#F59E0B" />
+    </Style>
+    <Style Selector="Border.overlay ToggleButton:checked TextBlock">
+        <Setter Property="Foreground" Value="#F59E0B" />
+    </Style>
+    <!-- A choice on the picture (whole videos or moments) reads like the buttons beside it -->
+    <Style Selector="Border.overlay ComboBox">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="Border.overlay ComboBox:pointerover /template/ Border#Background">
+        <Setter Property="Background" Value="#26FFFFFF" />
+    </Style>
+    <Style Selector="Border.overlay ComboBox /template/ PathIcon#DropDownGlyph">
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+    <!-- The time line and the volume: a thin line with a small white knob -->
+    <Style Selector="Border.overlay Slider /template/ Thumb">
+        <Setter Property="Background" Value="White" />
+    </Style>
+    <Style Selector="Border.overlay Button mi|MaterialIcon, Border.overlay ToggleButton mi|MaterialIcon">
+        <Setter Property="Width" Value="20" />
+        <Setter Property="Height" Value="20" />
     </Style>
     <!-- A button that cannot be used now (one frame further while playing): faded, no grey patch -->
     <Style Selector="Border.overlay Button:disabled /template/ ContentPresenter">
@@ -278,19 +326,25 @@
 
     <!-- Previous / play / next: large, apart from the tools -->
     <Style Selector="Border.overlay Button.transport mi|MaterialIcon">
-        <Setter Property="Width" Value="30" />
-        <Setter Property="Height" Value="30" />
+        <Setter Property="Width" Value="26" />
+        <Setter Property="Height" Value="26" />
     </Style>
     <Style Selector="Border.overlay Button.transport.play">
-        <Setter Property="Width" Value="52" />
-        <Setter Property="Height" Value="52" />
-        <Setter Property="CornerRadius" Value="26" />
+        <Setter Property="Width" Value="46" />
+        <Setter Property="Height" Value="46" />
+        <Setter Property="CornerRadius" Value="23" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Background" Value="#33FFFFFF" />
     </Style>
+    <Style Selector="Border.overlay Button.transport.play /template/ ContentPresenter">
+        <Setter Property="Background" Value="#33FFFFFF" />
+    </Style>
+    <Style Selector="Border.overlay Button.transport.play:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="#55FFFFFF" />
+    </Style>
     <Style Selector="Border.overlay Button.transport.play mi|MaterialIcon">
-        <Setter Property="Width" Value="34" />
-        <Setter Property="Height" Value="34" />
+        <Setter Property="Width" Value="30" />
+        <Setter Property="Height" Value="30" />
     </Style>
 </Styles>

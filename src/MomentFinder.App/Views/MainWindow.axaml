@@ -127,12 +127,12 @@
         <Grid x:Name="MainSplit" ColumnDefinitions="250,Auto,*">
         <Border Grid.Column="0" Background="{DynamicResource SidebarBackgroundBrush}" IsVisible="{Binding SidebarVisible}"
                 BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,1,0">
-            <!-- The named people are a list of their own that takes the rest and scrolls by itself: many of them push nothing away -->
+            <!-- Under the LIBRARY title everything scrolls together: the open folders of a source and many names
+                 never run over the status bar -->
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" MinHeight="120" />
+                    <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
                 <Grid.DataTemplates>
                     <DataTemplate DataType="vm:SidebarHeader">
@@ -206,15 +206,19 @@
                         <mi:MaterialIcon Kind="ChevronDoubleLeft" />
                     </Button>
                 </Grid>
-                <ListBox x:Name="Sidebar" Grid.Row="1" Classes="sidebar" ItemsSource="{Binding SidebarItems}"
-                         SelectionChanged="OnSidebarSelectionChanged" Margin="0,2,0,0" />
-                <!-- A line parts the names from Who is this and the review above them, so those two are not lost among the people -->
-                <DockPanel Grid.Row="2">
-                    <Border DockPanel.Dock="Top" Height="1" Margin="14,6,14,4" Background="{DynamicResource AppBorderBrush}"
-                            IsVisible="{Binding HasSidebarPeople}" />
-                    <ListBox x:Name="SidebarPeople" Classes="sidebar" ItemsSource="{Binding SidebarPeople}"
-                             SelectionChanged="OnSidebarSelectionChanged" Margin="0,0,0,8" />
-                </DockPanel>
+                <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <ListBox x:Name="Sidebar" Classes="sidebar" ItemsSource="{Binding SidebarItems}"
+                                 ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                 SelectionChanged="OnSidebarSelectionChanged" Margin="0,2,0,0" />
+                        <!-- A line parts the names from Who is this and the review above them, so those two are not lost among the people -->
+                        <Border Height="1" Margin="14,6,14,4" Background="{DynamicResource AppBorderBrush}"
+                                IsVisible="{Binding HasSidebarPeople}" />
+                        <ListBox x:Name="SidebarPeople" Classes="sidebar" ItemsSource="{Binding SidebarPeople}"
+                                 ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                 SelectionChanged="OnSidebarSelectionChanged" Margin="0,0,0,8" />
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
         </Border>
 
