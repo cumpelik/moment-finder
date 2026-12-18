@@ -77,7 +77,19 @@ its first picture, silent) and the two change places with a short fade. A file t
 when its turn comes lets another shot play in its place and comes right after it; one that is late twice is
 left out, and the page says which ones were. 360 photos and videos are not in the show.
 
-`momentfinder memories --person Eva --per-year 3` lists what would play.
+**Make a video** turns what the page shows into a file (MP4, 1920 x 1080, H.264 and AAC: it plays on a phone
+and a television). Photos zoom slowly, towards the person you named on them; shots fade into each other for
+half a second; an upright photo or video stands on a blurred copy of itself; the videos keep their sound.
+The title (the folder of a trip, the names of the people, or what you type) opens it with the month or the
+years. Music comes from a folder you choose once: pieces of it play under the whole video, quieter while a
+video has its own sound. Nothing is asked when you make one: it is saved to the videos' folder under its
+title, made in the background (its card on the page and What is going on show how far it is, with Stop and
+Pause), and goes on after a restart with the shots already made. A file that does not open is left out and
+said. HDR videos of phones are mapped down to ordinary colours, a camcorder's interlaced video is
+deinterlaced. Videos in the cloud are cut where they are (MP4 and MOV) or fetched first (the other kinds).
+
+`momentfinder memories --person Eva --per-year 3` lists what would play; with `--movie eva.mp4 --music <folder>`
+it is made into a video.
 
 ## Buckets
 

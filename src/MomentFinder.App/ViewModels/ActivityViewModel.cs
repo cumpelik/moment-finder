@@ -63,7 +63,10 @@ public sealed partial class ActivityViewModel : ObservableObject
     private readonly WorkRow _jobs = new(WorkStage.CloudJobs, MaterialIconKind.CloudUploadOutline, "Uploads and changes in the cloud", true);
     private readonly WorkRow _backups = new(WorkStage.Backups, MaterialIconKind.CloudSyncOutline, "Backups to the cloud", true);
     private readonly WorkRow _sync = new(WorkStage.Sync, MaterialIconKind.SwapHorizontal, "Exchange with the other computers", true);
+    private readonly WorkRow _movies = new(WorkStage.Movies, MaterialIconKind.MovieOpenPlayOutline, "Making videos", true);
     public CloudJobsViewModel Jobs { get; }
+    /// <summary>The movies being made of the shots of Memories.</summary>
+    public MovieJobsViewModel Movies { get; }
 
     /// <summary>Running now.</summary>
     public ObservableCollection<WorkRow> Now { get; } = [];
@@ -99,10 +102,16 @@ public sealed partial class ActivityViewModel : ObservableObject
     private DateTime _stageStarted;
     private readonly Queue<(DateTime At, int Done)> _samples = new();
 
-    public ActivityViewModel(LibraryHost host, CloudJobsViewModel jobs)
+    public ActivityViewModel(LibraryHost host, CloudJobsViewModel jobs, MovieJobsViewModel movies)
     {
         _host = host;
         Jobs = jobs;
+        Movies = movies;
+        movies.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(MovieJobsViewModel.StatusText) or nameof(MovieJobsViewModel.Busy) or nameof(MovieJobsViewModel.Attention)
+                or nameof(MovieJobsViewModel.Percent)) Update();
+        };
         // Every few seconds while the list is open; now and then for the status bar's short form.
         _refresh = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => _ = ReadAsync());
         _refresh.Start();
@@ -262,6 +271,7 @@ public sealed partial class ActivityViewModel : ObservableObject
         _jobs.Paused = _host.Jobs.Paused;
         _backups.Paused = _host.Mirrors.Paused;
         _sync.Paused = _host.Sync.Paused;
+        _movies.Paused = _host.Movies.Paused;
 
         var now = new List<WorkRow>();
         var next = new List<WorkRow>();
@@ -289,7 +299,7 @@ public sealed partial class ActivityViewModel : ObservableObject
         {
             row.Detail = row.Paused ? "Paused." + (text.Length > 0 ? " " + text : "") : text;
             row.Attention = attention;
-            (row.Stage is WorkStage.CloudJobs or WorkStage.Backups or WorkStage.Sync ? beside : next).Add(row);
+            (row.Stage is WorkStage.CloudJobs or WorkStage.Backups or WorkStage.Sync or WorkStage.Movies ? beside : next).Add(row);
         }
 
         var p = _pending;
@@ -337,6 +347,18 @@ public sealed partial class ActivityViewModel : ObservableObject
         else if (jobsOpen > 0 || Jobs.Attention)
             Waiting(_jobs, Jobs.Attention ? Jobs.AttentionText : jobsOpen > 0 ? Jobs.StatusText : "", Jobs.Attention);
 
+        // Movies asked for are made beside everything else too.
+        if (Movies.Busy && !_movies.Paused)
+        {
+            _movies.Detail = Movies.StatusText;
+            _movies.Percent = Movies.Percent;
+            _movies.ProgressKnown = Movies.ProgressKnown;
+            _movies.Attention = false;
+            now.Add(_movies);
+        }
+        else if (Movies.OpenCount > 0 || Movies.Attention)
+            Waiting(_movies, Movies.Attention ? Movies.AttentionText : Movies.StatusText, Movies.Attention);
+
         if (_mirrorRunning.Length > 0 && !_backups.Paused)
         {
             _backups.Detail = _mirrorRunning;
@@ -370,7 +392,7 @@ public sealed partial class ActivityViewModel : ObservableObject
         HasNext = Next.Count > 0;
         HasAlongside = Alongside.Count > 0;
 
-        AllPaused = indexer.Paused && _host.Mirrors.Paused && _host.Jobs.Paused && _host.Sync.Paused;
+        AllPaused = indexer.Paused && _host.Mirrors.Paused && _host.Jobs.Paused && _host.Sync.Paused && _host.Movies.Paused;
         // Counted the way the list shows them: what has nothing to do is not in it, paused or not.
         var paused = next.Concat(beside).Count(r => r.Paused);
         SomePaused = paused > 0 && !AllPaused;
@@ -412,6 +434,9 @@ public sealed partial class ActivityViewModel : ObservableObject
                 _host.Sync.Paused = pause;
                 if (!pause) _host.Sync.Wake();
                 break;
+            case WorkStage.Movies:
+                _host.Movies.Paused = pause;
+                break;
             default:
                 // All of it was paused and this one goes on: the other steps stay paused, each by itself.
                 if (!pause && indexer.Paused)
@@ -433,7 +458,7 @@ public sealed partial class ActivityViewModel : ObservableObject
         if (!pause)
             foreach (var step in Indexer.Steps)
                 _host.Indexer.Pause(step, false);
-        _host.Indexer.Paused = _host.Mirrors.Paused = _host.Jobs.Paused = _host.Sync.Paused = pause;
+        _host.Indexer.Paused = _host.Mirrors.Paused = _host.Jobs.Paused = _host.Sync.Paused = _host.Movies.Paused = pause;
         if (!pause) _host.Sync.Wake();
         Update();
     }

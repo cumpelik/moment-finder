@@ -22,6 +22,8 @@ public enum WorkStage
     CloudJobs,
     Backups,
     Sync,
+    /// <summary>Movies made of the shots of Memories.</summary>
+    Movies,
 }
 
 /// <summary>Something the background work did, as the history shows it.</summary>

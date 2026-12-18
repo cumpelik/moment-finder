@@ -30,6 +30,8 @@ public sealed class LibraryHost : IDisposable
     public MirrorScheduler Mirrors { get; }
     /// <summary>What the user asked to be done in the folders in the cloud: uploads, moves, deletes.</summary>
     public CloudJobs Jobs { get; }
+    /// <summary>The movies the user asked to be made of the shots of Memories.</summary>
+    public MomentFinder.Memories.MovieJobs Movies { get; }
     /// <summary>The library shared with the other computers that use it: changes go out and come in.</summary>
     public MomentFinder.Sync.LibrarySync Sync { get; }
     /// <summary>What the background work did (the history of What is going on).</summary>
@@ -78,8 +80,12 @@ public sealed class LibraryHost : IDisposable
         Indexer.BeforeWork = ct => Sync.FirstRound.WaitAsync(TimeSpan.FromSeconds(60), ct);
         Activity = new ActivityLog(Db);
         Indexer.Log = Mirrors.Log = Jobs.Log = Sync.Log = Activity;
-        Models = new ModelManager(Paths.ModelDir);
         People = new PeopleRepository(Db);
+        Movies = new MomentFinder.Memories.MovieJobs(Paths, Db, new MomentFinder.Memories.MovieRenderer(Repo, People) { VideoStream = Cloud.Streams.UrlAsync })
+        {
+            Log = Activity,
+        };
+        Models = new ModelManager(Paths.ModelDir);
         Identity = new IdentityService(People);
         Events = new EventBuilder(Db);
         Search.FirstAppearance = ids => People.FirstAppearance(ids);
@@ -135,6 +141,7 @@ public sealed class LibraryHost : IDisposable
         Indexer.Dispose();
         Mirrors.Dispose();
         Jobs.Dispose();
+        Movies.Dispose();
         Sync.Dispose();
         Cloud.Streams.Dispose();
         SceneIndex?.Dispose();

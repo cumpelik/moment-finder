@@ -284,6 +284,73 @@ public static class FFmpeg
                double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && d > 0 && n > 0 ? n / d : 25;
     }
 
+    /// <summary>What has to be known about a video or a piece of music before it is cut: has it sound, is it HDR, how long is it.</summary>
+    public sealed record StreamInfo(bool HasVideo, bool HasAudio, bool IsHdr, double Seconds);
+
+    public static async Task<StreamInfo?> StreamInfoAsync(string file, CancellationToken ct = default)
+    {
+        if (FfprobePath.Value is not { } ffprobe) return null;
+        var (code, stdout, _) = await RunAsync(ffprobe,
+            ["-v", "error", "-print_format", "json", "-show_entries", "format=duration:stream=codec_type,color_transfer:stream_disposition=attached_pic", file], ct);
+        if (code != 0) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(stdout);
+            var root = doc.RootElement;
+            bool video = false, audio = false, hdr = false;
+            if (root.TryGetProperty("streams", out var streams))
+                foreach (var s in streams.EnumerateArray())
+                {
+                    var type = s.TryGetProperty("codec_type", out var t) ? t.GetString() : null;
+                    if (type == "audio") audio = true;
+                    if (type != "video") continue;
+                    // The cover picture of a piece of music is not a video.
+                    if (s.TryGetProperty("disposition", out var disp) && disp.TryGetProperty("attached_pic", out var ap) && ap.GetInt32() == 1) continue;
+                    video = true;
+                    // PQ (HDR10, Dolby Vision) and HLG (phones): bright washed out colours unless they are mapped down.
+                    hdr |= s.TryGetProperty("color_transfer", out var transfer) && transfer.GetString() is "smpte2084" or "arib-std-b67";
+                }
+            var seconds = root.TryGetProperty("format", out var format) && format.TryGetProperty("duration", out var d) &&
+                          double.TryParse(d.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var secs) ? secs : 0;
+            return new StreamInfo(video, audio, hdr, seconds);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Runs ffmpeg with these arguments (in the background's priority); the exit code and what it said.</summary>
+    public static async Task<(int Code, string Errors)> RunFfmpegAsync(IEnumerable<string> args, CancellationToken ct = default)
+    {
+        if (FfmpegPath.Value is not { } ffmpeg) return (-1, "ffmpeg is not installed");
+        var (code, _, errors) = await RunAsync(ffmpeg, args, ct);
+        return (code, errors);
+    }
+
+    private static readonly Dictionary<string, HashSet<string>> Lists = [];
+
+    /// <summary>This ffmpeg has the filter (builds differ: zscale is not in every one).</summary>
+    public static Task<bool> HasFilterAsync(string name, CancellationToken ct = default) => ListedAsync("-filters", 1, name, ct);
+
+    public static Task<bool> HasEncoderAsync(string name, CancellationToken ct = default) => ListedAsync("-encoders", 1, name, ct);
+
+    /// <summary>The names in one of ffmpeg's lists (its lines are flags, the name, a description), read once.</summary>
+    private static async Task<bool> ListedAsync(string list, int column, string name, CancellationToken ct)
+    {
+        HashSet<string>? names;
+        lock (Lists) Lists.TryGetValue(list, out names);
+        if (names == null)
+        {
+            if (FfmpegPath.Value is not { } ffmpeg) return false;
+            var (_, stdout, _) = await RunAsync(ffmpeg, ["-hide_banner", list], ct);
+            names = stdout.Split('\n').Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(p => p.Length > column)
+                .Select(p => p[column]).ToHashSet(StringComparer.Ordinal);
+            lock (Lists) Lists[list] = names;
+        }
+        return names.Contains(name);
+    }
+
     /// <summary>The H.264 encoders of graphics cards, tried in this order before the CPU one.</summary>
     private static readonly string[] HardwareEncoders = ["h264_nvenc", "h264_qsv", "h264_amf"];
     private static string? _encoder;

@@ -36,6 +36,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Memories: who, where and when on top, what that gives below, as a page in place of the photos.</summary>
     public bool IsMemoriesMode => CurrentScope?.Kind == SidebarKind.Memories;
     public MemoriesViewModel Memories { get; }
+    /// <summary>The movies being made of the shots of Memories.</summary>
+    public MovieJobsViewModel Movies { get; }
     /// <summary>What is going on in the background, as a page in place of the photos.</summary>
     public bool IsActivityMode => CurrentScope?.Kind == SidebarKind.Activity;
     /// <summary>The page shows photos (or a person's faces) and says how many: not Who is this, the review, What is going on.</summary>
@@ -106,7 +108,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         host.Indexer.Proxies360 = true;
         Thumbnails = new ThumbnailLoader(host.Indexer, host.Paths, host.Cloud.Streams);
         People = new PeopleViewModel(host, Thumbnails, () => Dispatcher.UIThread.Post(RebuildSidebar));
-        Memories = new MemoriesViewModel(host, Thumbnails);
+        Movies = new MovieJobsViewModel(host.Movies);
+        Memories = new MemoriesViewModel(host, Thumbnails, Movies);
         Memories.PlayRequested += shots => MemoriesPlayerRequested?.Invoke(new MemoriesPlayerViewModel(shots, this), shots);
         host.Identity.Changed += () => Dispatcher.UIThread.Post(() =>
         {
@@ -156,7 +159,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         LibraryCopy = new LibraryCopyViewModel(host);
         CloudJobs = new CloudJobsViewModel(host.Jobs);
-        Activity = new ActivityViewModel(host, CloudJobs);
+        Activity = new ActivityViewModel(host, CloudJobs, Movies);
         // Uploaded, moved or deleted in the cloud: the photos shown follow.
         host.Jobs.LibraryChanged += () => Dispatcher.UIThread.Post(() =>
         {
@@ -201,6 +204,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _host.Indexer.Start(scanNow: true);
         _host.Mirrors.Start();
         _host.Jobs.Start();
+        _host.Movies.Start();
         _host.Sync.Start();
         _ = LibraryCopy.KeepFamilyLibraryAsync();
         // A folder that changed is read again, and its backup follows, once it has been quiet for a while.

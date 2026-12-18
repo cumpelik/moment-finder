@@ -54,10 +54,13 @@ public sealed partial class MemoriesViewModel : ObservableObject
     /// <summary>The shots to play, as shown.</summary>
     public event Action<IReadOnlyList<Shot>>? PlayRequested;
 
-    public MemoriesViewModel(LibraryHost host, ThumbnailLoader thumbnails)
+    public MemoriesViewModel(LibraryHost host, ThumbnailLoader thumbnails, MovieJobsViewModel movies)
     {
         _host = host;
         Thumbnails = thumbnails;
+        Movies = movies;
+        _musicFolder = host.Db.GetSetting("music_folder") ?? "";
+        _moviesFolder = host.Db.GetSetting("movies_folder") is { Length: > 0 } chosen ? chosen : DefaultMoviesFolder();
         _debounce = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) =>
         {
             _debounce!.Stop();
@@ -101,6 +104,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSeveral));
         OnPropertyChanged(nameof(HasNobody));
         RefreshPeople();
+        SuggestTitle();
         Changed();
     }
 
@@ -138,7 +142,9 @@ public sealed partial class MemoriesViewModel : ObservableObject
     partial void OnPlaceChanged(MemoriesPlace value)
     {
         // The list being rebuilt pushes null in: the place stays.
-        if (value != null) Changed();
+        if (value == null) return;
+        SuggestTitle();
+        Changed();
     }
 
     private void RefreshPlaces()
@@ -355,6 +361,102 @@ public sealed partial class MemoriesViewModel : ObservableObject
         if (Shots.Count > 0) PlayRequested?.Invoke(Shots.Select(t => t.Shot).ToList());
     }
 
+    // ---- making a video of it ----
+
+    /// <summary>The movies being made and made: their cards show under the choices.</summary>
+    public MovieJobsViewModel Movies { get; }
+
+    /// <summary>What the movie opens with; empty: it starts with its first shot.</summary>
+    [ObservableProperty] private string _movieTitle = "";
+    /// <summary>The title was typed: it stays when the people or the place change.</summary>
+    private bool _titleByHand;
+    private bool _suggesting;
+
+    partial void OnMovieTitleChanged(string value)
+    {
+        if (!_suggesting) _titleByHand = value.Trim().Length > 0;
+    }
+
+    /// <summary>The title follows what was chosen (the folder of a trip, the people) until one is typed.</summary>
+    private void SuggestTitle()
+    {
+        if (_titleByHand || _setting && !_opening) return;
+        _suggesting = true;
+        MovieTitle = Place is { Folder.Length: > 0 } folder ? folder.Folder.Split('/')[^1]
+            : Who.Count > 0 ? Names(Who.Select(p => p.Name).ToList())
+            : Place is { SourceId: not null } source ? source.Name
+            : "";
+        _suggesting = false;
+    }
+
+    private static string Names(List<string> names) =>
+        names.Count <= 1 ? string.Concat(names) : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1];
+
+    /// <summary>A folder with music; pieces of it play under a video. Chosen once, used for every video.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasMusic), nameof(MusicText))] private string _musicFolder;
+    public bool HasMusic => MusicFolder.Length > 0;
+    public string MusicText => !HasMusic ? "No music"
+        : MovieRenderer.MusicIn(MusicFolder) is { Count: > 0 } pieces ? $"{MusicFolder}  ({Format.Count(pieces.Count, "piece", "pieces")})"
+        : $"{MusicFolder}  (no music in it: mp3, m4a, flac, ogg, wav)";
+
+    partial void OnMusicFolderChanged(string value) => _host.Db.SetSettingSoon("music_folder", value);
+
+    [RelayCommand]
+    private void NoMusic() => MusicFolder = "";
+
+    /// <summary>Where the videos are saved.</summary>
+    [ObservableProperty] private string _moviesFolder;
+
+    partial void OnMoviesFolderChanged(string value) => _host.Db.SetSettingSoon("movies_folder", value);
+
+    private static string DefaultMoviesFolder()
+    {
+        var videos = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+        if (videos.Length == 0) videos = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Videos");
+        return Path.Combine(videos, "MomentFinder");
+    }
+
+    /// <summary>When the shots are from, for the title picture: a month, a year, or the years from and to.</summary>
+    internal static string When(IReadOnlyList<Shot> shots)
+    {
+        if (shots.Count == 0) return "";
+        var (first, last) = (shots.Min(s => s.Item.Taken), shots.Max(s => s.Item.Taken));
+        return first.Year != last.Year ? $"{first.Year} - {last.Year}"
+            : first.Month != last.Month ? first.Year.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : first.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// The shots shown become a video file: made in the background (its card shows how far it is), saved to the
+    /// videos' folder under its title. Nothing is asked: the music folder and the videos' folder are set once.
+    /// </summary>
+    [RelayCommand]
+    private void MakeVideo()
+    {
+        var shots = Shots.Select(t => t.Shot).ToList();
+        if (shots.Count == 0) return;
+        var title = MovieTitle.Trim();
+        var name = string.Concat((title.Length > 0 ? title : $"Memories {DateTime.Now:yyyy-MM-dd HHmm}").Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+        var file = Path.Combine(MoviesFolder, name + ".mp4");
+        for (var n = 2; File.Exists(file) || Movies.Rows.Any(r => r.Open && r.OutFile == file); n++)
+            file = Path.Combine(MoviesFolder, $"{name} ({n}).mp4");
+        var spec = MovieSpec.Of(shots) with { Title = title, MusicFolder = HasMusic ? MusicFolder : null, Seed = Environment.TickCount };
+        var work = _host.Movies.NewWorkDir();
+        if (title.Length > 0)
+            try
+            {
+                // On the first shot's picture, blurred: the title belongs to this movie.
+                var picture = Path.Combine(work, "title.png");
+                Services.MovieTitle.Save(title, When(shots), Thumbnails.ExistingPath(shots[0].Item.Id), picture);
+                spec = spec with { TitleImage = picture };
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                // Without its title picture rather than not at all.
+            }
+        _host.Movies.Add(name, spec, file, work);
+    }
+
     // ---- opening the page ----
 
     /// <summary>The choices of the last time.</summary>
@@ -398,6 +500,9 @@ public sealed partial class MemoriesViewModel : ObservableObject
     public void Open(long? personId = null, long? sourceId = null, string? folder = null)
     {
         _setting = true;
+        _opening = true;
+        // Opened for somebody or a folder: the title is theirs again.
+        if (personId != null || sourceId != null) _titleByHand = false;
         RefreshPeople();
         RefreshPlaces();
         _setting = true;
@@ -424,9 +529,12 @@ public sealed partial class MemoriesViewModel : ObservableObject
         }
         if (personId is { } id && _host.People.ListPersons().FirstOrDefault(p => p.Id == id) is { } person)
         {
+            // Their memories: everywhere and from all the years, whatever place was looked at before.
             Who.Clear();
             Who.Add(new MemoriesPerson(person.Id, person.Name, person.MediaCount));
             RefreshPeople();
+            Place = Places[0];
+            (FromYear, ToYear) = (MinYear, MaxYear);
         }
         if (sourceId is { } source)
         {
@@ -437,8 +545,13 @@ public sealed partial class MemoriesViewModel : ObservableObject
             Length = MemoriesLength.InTotal;
             TotalMinutes = 3;
         }
+        SuggestTitle();
+        _opening = false;
         _setting = false;
         _host.Db.SetSettingSoon("memories_options", JsonSerializer.Serialize(Options()));
         _ = BuildAsync();
     }
+
+    /// <summary>The page is being opened: the choices are set without saving each, and the title follows them once at the end.</summary>
+    private bool _opening;
 }

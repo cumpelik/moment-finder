@@ -25,7 +25,8 @@ Windows, Linux and macOS.
 
 - **Play all, Shuffle, slideshow**: videos whole, or only the part that matches.
 - **Memories**: say who, where and which years, and their photos and the best moments of their videos play
-  one after another, without a pause between them.
+  one after another, without a pause between them. A folder of a trip gives its best few minutes by itself.
+- **Make a video** of it: photos zoom slowly, shots fade into each other, your music plays under it.
 - **360 photos and videos** (Insta360): look around, the horizon stays level, the view can follow one person.
 - **Buckets**: collect photos for a photo book, put them in order, copy them out numbered.
 

@@ -328,6 +328,25 @@ public sealed class Database
             items INTEGER NOT NULL DEFAULT 0,
             problem INTEGER NOT NULL DEFAULT 0);
         """,
+        // 22: movies made of the shots of Memories (MovieJobs). The job keeps the shots as they were chosen (spec),
+        // where the file goes, and how far it is, so a movie being made goes on after a restart. This computer's
+        // own: its paths mean nothing elsewhere.
+        """
+        CREATE TABLE movie_job(
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            spec TEXT NOT NULL,
+            out_file TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'waiting',
+            created_at INTEGER NOT NULL,
+            finished_at INTEGER,
+            done INTEGER NOT NULL DEFAULT 0,
+            total INTEGER NOT NULL DEFAULT 0,
+            message TEXT);
+        """,
+        // 23: where the pieces of a movie are kept while it is made. Its title picture is put there before the job
+        // exists, so the place is the job's from the start (not named after its id).
+        "ALTER TABLE movie_job ADD COLUMN work_dir TEXT NOT NULL DEFAULT '';",
     ];
 
     /// <summary>

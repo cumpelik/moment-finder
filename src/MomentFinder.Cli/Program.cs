@@ -56,8 +56,9 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
           bucket export <name> <folder> [--no-numbers]
           memories [--person <name>]... [--together] [--source <id>] [--folder <folder>] [--years <from>-<to>]
                    [--photos | --videos] [--newest | --shuffle] [--per-year <min> | --total <min>]
-                   [--photo-seconds <n>] [--moment-seconds <n>]
-                                           what Memories plays: the photos and video moments of people, a place and years
+                   [--photo-seconds <n>] [--moment-seconds <n>] [--movie <file.mp4> [--music <folder>]]
+                                           what Memories plays: the photos and video moments of people, a place and years;
+                                           with --movie they are made into a video file (music from the folder under it)
         """);
     return 0;
 }
@@ -383,7 +384,7 @@ switch (args[0])
         return await BucketCommand(args.Skip(1).ToArray());
 
     case "memories":
-        return MemoriesCommand(args.Skip(1).ToArray());
+        return await MemoriesCommand(args.Skip(1).ToArray());
 
     default:
         return Fail($"Unknown command: {string.Join(' ', args)}");
@@ -543,10 +544,11 @@ async Task<int> BucketCommand(string[] a)
     }
 }
 
-int MemoriesCommand(string[] a)
+async Task<int> MemoriesCommand(string[] a)
 {
     var o = new MemoriesOptions();
     var persons = new List<long>();
+    string? movie = null, music = null;
     for (var i = 0; i < a.Length; i++)
     {
         string Value() => ++i < a.Length ? a[i] : throw new ArgumentException($"{a[i - 1]} needs a value");
@@ -575,6 +577,8 @@ int MemoriesCommand(string[] a)
                 case "--total": o = o with { Length = MemoriesLength.InTotal, TotalMinutes = Number() }; break;
                 case "--photo-seconds": o = o with { PhotoSeconds = Number() }; break;
                 case "--moment-seconds": o = o with { MomentSeconds = Number() }; break;
+                case "--movie": movie = Path.GetFullPath(Value()); break;
+                case "--music": music = Path.GetFullPath(Value()); break;
                 default: return Fail($"Unknown option: {a[i]}");
             }
         }
@@ -594,6 +598,28 @@ int MemoriesCommand(string[] a)
     Console.WriteLine($"{plan.Shots.Count(s => !s.IsVideo)} photos and {plan.Shots.Count(s => s.IsVideo)} video moments, {TimeSpan.FromMilliseconds(plan.TotalMs):h\\:mm\\:ss}" +
         (plan.LeftOut360 > 0 ? $" ({plan.LeftOut360} in 360 left out)" : "") +
         (plan.LeftOutAlike > 0 ? $" ({plan.LeftOutAlike} look-alike photos left out)" : ""));
+    if (movie == null) return 0;
+
+    if (plan.Shots.Count == 0) return Fail("Nothing to make a video of");
+    var sw = Stopwatch.StartNew();
+    var job = host.Movies.Add(Path.GetFileNameWithoutExtension(movie), MovieSpec.Of(plan.Shots) with { MusicFolder = music, Seed = Environment.TickCount }, movie);
+    var said = "";
+    await host.Movies.RunAsync(job, ct, new Progress<MovieProgress>(p =>
+    {
+        var line = p.Total > 0 ? $"{p.Done}/{p.Total} {p.Text}" : p.Text;
+        if (line == said) return;
+        said = line;
+        Console.Write($"\r{(line.Length > 78 ? line[..78] : line),-78}");
+    }));
+    Console.WriteLine();
+    var made = host.Movies.Get(job)!;
+    if (made.State != MovieStates.Done)
+    {
+        host.Movies.Remove(job);
+        return Fail(made.State == MovieStates.Failed ? made.Message ?? "The video could not be made" : "Stopped");
+    }
+    Console.WriteLine($"{movie} in {sw.Elapsed:mm\\:ss}" + (made.Message != null ? $"\n{made.Message}" : ""));
+    host.Movies.Remove(job);
     return 0;
 }
 

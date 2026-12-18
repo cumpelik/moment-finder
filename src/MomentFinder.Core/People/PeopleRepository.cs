@@ -798,6 +798,20 @@ public sealed class PeopleRepository
             """, p).ToList();
     }
 
+    /// <summary>
+    /// Where the main named person of a photo is: the middle of the biggest named face (a figure when no face has
+    /// a name), in parts of the file's width and height; null when nobody is named on it.
+    /// </summary>
+    public (float X, float Y)? MainFace(long mediaId)
+    {
+        using var c = _db.Open();
+        var box = c.Query<(double X, double Y, double W, double H)>("""
+            SELECT d.x, d.y, d.w, d.h FROM detection d JOIN person p ON p.id=d.person_id AND p.hidden=0
+            WHERE d.media_id=@mediaId AND d.time_ms=0 ORDER BY d.kind, d.h DESC LIMIT 1
+            """, new { mediaId }).ToList();
+        return box.Count == 0 ? null : ((float)(box[0].X + box[0].W / 2), (float)(box[0].Y + box[0].H / 2));
+    }
+
     public Dictionary<long, int> FirstAppearance(IEnumerable<long> personIds)
     {
         var ids = personIds.ToList();

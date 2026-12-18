@@ -60,7 +60,7 @@
 
     <DockPanel Margin="12,8,12,0">
         <Border DockPanel.Dock="Top" Classes="card" Padding="16,10">
-            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
                 <TextBlock Grid.Row="0" Classes="label" Text="Who" />
                 <WrapPanel Grid.Row="0" Grid.Column="1" Margin="0,3">
                     <ItemsControl ItemsSource="{Binding Who}" VerticalAlignment="Center">
@@ -152,11 +152,35 @@
                         <TextBlock Text="s" />
                     </StackPanel>
                 </StackPanel>
+
+                <!-- For Make a video: what it opens with, the music under it and where it is saved; set once -->
+                <TextBlock Grid.Row="6" Classes="label" Text="As a video" />
+                <WrapPanel Grid.Row="6" Grid.Column="1" Margin="0,3">
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,22,0">
+                        <TextBlock Text="Title" VerticalAlignment="Center" />
+                        <TextBox Text="{Binding MovieTitle}" Width="230" Watermark="No title" VerticalAlignment="Center"
+                                 ToolTip.Tip="Shown at the start of the video with the year or the month; empty: the video starts with its first shot" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,22,0">
+                        <TextBlock Text="Music" VerticalAlignment="Center" />
+                        <TextBlock Classes="muted" Text="{Binding MusicText}" VerticalAlignment="Center" MaxWidth="420" TextTrimming="PrefixCharacterEllipsis"
+                                   ToolTip.Tip="{Binding MusicText}" />
+                        <Button Click="OnChooseMusic" Content="Choose a folder..."
+                                ToolTip.Tip="A folder with music (mp3, m4a, flac, ogg, wav): pieces of it play under every video you make, quieter while a video has its own sound" />
+                        <Button Command="{Binding NoMusicCommand}" Content="No music" IsVisible="{Binding HasMusic}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Saved to" VerticalAlignment="Center" />
+                        <TextBlock Classes="muted" Text="{Binding MoviesFolder}" VerticalAlignment="Center" MaxWidth="420" TextTrimming="PrefixCharacterEllipsis"
+                                   ToolTip.Tip="{Binding MoviesFolder}" />
+                        <Button Click="OnChooseMoviesFolder" Content="Change..." ToolTip.Tip="Another folder for the videos you make" />
+                    </StackPanel>
+                </WrapPanel>
             </Grid>
         </Border>
 
         <!-- What the choices give, and the button that plays exactly that -->
-        <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,10,0,8">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,10,0,8">
             <Button Classes="accent" Command="{Binding PlayCommand}" IsEnabled="{Binding HasShots}" Padding="18,8"
                     ToolTip.Tip="Plays what is shown below, in this order (P)">
                 <StackPanel Orientation="Horizontal" Spacing="8">
@@ -164,13 +188,56 @@
                     <TextBlock Text="Play" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" Margin="16,0" VerticalAlignment="Center">
+            <Button Grid.Column="1" Command="{Binding MakeVideoCommand}" IsEnabled="{Binding HasShots}" Padding="16,8" Margin="8,0,0,0"
+                    ToolTip.Tip="Makes a video file of what is shown below: photos zoom slowly, the shots fade into each other, the music plays under them. It is made in the background and saved to the folder above.">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <mi:MaterialIcon Kind="MovieOpenPlayOutline" Width="20" Height="20" />
+                    <TextBlock Text="Make a video" FontSize="15" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" Margin="16,0" VerticalAlignment="Center">
                 <TextBlock Text="{Binding Summary}" FontSize="15" VerticalAlignment="Center" />
                 <TextBlock Text="{Binding EmptyText}" Classes="muted" FontSize="15" VerticalAlignment="Center" IsVisible="{Binding IsEmpty}" />
                 <ProgressBar IsIndeterminate="True" Width="120" VerticalAlignment="Center" IsVisible="{Binding Working}" />
             </StackPanel>
-            <Button Grid.Column="2" Command="{Binding PutBackCommand}" Content="{Binding RemovedText}" IsVisible="{Binding HasRemoved}" />
+            <Button Grid.Column="3" Command="{Binding PutBackCommand}" Content="{Binding RemovedText}" IsVisible="{Binding HasRemoved}" />
         </Grid>
+
+        <!-- The videos being made and made: how far, where they are, or why one could not be made -->
+        <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding Movies.Rows}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="vm:MovieRow">
+                    <Border Classes="card" Padding="14,10" Margin="0,0,0,8">
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Panel Margin="0,0,12,0" VerticalAlignment="Top">
+                                <mi:MaterialIcon Kind="MovieOpenPlayOutline" Width="22" Height="22" IsVisible="{Binding !Attention}" />
+                                <mi:MaterialIcon Kind="AlertCircleOutline" Width="22" Height="22" Foreground="#F59E0B" IsVisible="{Binding Attention}" />
+                            </Panel>
+                            <StackPanel Grid.Column="1" Spacing="5">
+                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <ProgressBar Value="{Binding Percent}" Minimum="0" Maximum="100" IsIndeterminate="{Binding !ProgressKnown}" IsVisible="{Binding Running}" />
+                                <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Classes="muted"
+                                           IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Top">
+                                <Button Classes="accent" Content="Play it" IsVisible="{Binding Done}"
+                                        Command="{Binding $parent[UserControl].((vm:MemoriesViewModel)DataContext).Movies.PlayFileCommand}" CommandParameter="{Binding}" />
+                                <Button Content="Show in folder" IsVisible="{Binding Done}"
+                                        Command="{Binding $parent[UserControl].((vm:MemoriesViewModel)DataContext).Movies.ShowInFolderCommand}" CommandParameter="{Binding}" />
+                                <Button Content="Try again" IsVisible="{Binding CanRetry}"
+                                        Command="{Binding $parent[UserControl].((vm:MemoriesViewModel)DataContext).Movies.RetryCommand}" CommandParameter="{Binding}" />
+                                <Button Content="Stop" IsVisible="{Binding Open}"
+                                        Command="{Binding $parent[UserControl].((vm:MemoriesViewModel)DataContext).Movies.StopCommand}" CommandParameter="{Binding}" />
+                                <Button Classes="icon" IsVisible="{Binding !Open}" ToolTip.Tip="Off this list (a finished video stays where it is)"
+                                        Command="{Binding $parent[UserControl].((vm:MemoriesViewModel)DataContext).Movies.RemoveCommand}" CommandParameter="{Binding}">
+                                    <mi:MaterialIcon Kind="Close" Width="16" Height="16" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
 
         <Border DockPanel.Dock="Top" Classes="card" Padding="14,8" Margin="0,0,0,8" IsVisible="{Binding HasLeftOut}">
             <DockPanel>

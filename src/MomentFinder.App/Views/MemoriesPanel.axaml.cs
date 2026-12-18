@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using MomentFinder.App.ViewModels;
 
@@ -12,7 +13,43 @@ public partial class MemoriesPanel : UserControl
 {
     public MemoriesPanel() => InitializeComponent();
 
-    public MemoriesPanel(MemoriesViewModel vm) : this() => DataContext = vm;
+    public MemoriesPanel(MemoriesViewModel vm) : this()
+    {
+        DataContext = vm;
+        vm.Movies.OpenRequested += OnOpenMovie;
+    }
+
+    /// <summary>A finished video in the system's player, or its folder in the file manager.</summary>
+    private async void OnOpenMovie(string file, bool play)
+    {
+        if (TopLevel.GetTopLevel(this) is not { } top) return;
+        try
+        {
+            if (play && File.Exists(file)) await top.Launcher.LaunchFileInfoAsync(new FileInfo(file));
+            else if (Path.GetDirectoryName(file) is { } folder && Directory.Exists(folder)) await top.Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(folder));
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // Nothing on this system opens it: the card says where the file is.
+        }
+    }
+
+    private async void OnChooseMusic(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (await ChooseFolderAsync("The folder with your music") is { } folder && DataContext is MemoriesViewModel vm) vm.MusicFolder = folder;
+    }
+
+    private async void OnChooseMoviesFolder(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (await ChooseFolderAsync("The folder the videos are saved to") is { } folder && DataContext is MemoriesViewModel vm) vm.MoviesFolder = folder;
+    }
+
+    private async Task<string?> ChooseFolderAsync(string title)
+    {
+        if (TopLevel.GetTopLevel(this) is not { } top) return null;
+        var folders = await top.StorageProvider.OpenFolderPickerAsync(new Avalonia.Platform.Storage.FolderPickerOpenOptions { Title = title });
+        return folders.Count > 0 ? Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(folders[0]) : null;
+    }
 
     /// <summary>Somebody picked in the list: added to the chosen ones, and the list is back to choosing nobody.</summary>
     private void OnAddPerson(object? sender, SelectionChangedEventArgs e)
