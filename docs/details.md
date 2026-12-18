@@ -80,7 +80,11 @@ not start) leaves the shots where they are: the show waits and says so, then goe
 Memories; the views of 360 videos (below) are only in a video you make, the show skips them.
 
 Music from the folder chosen on the page plays under the show too (a switch on the page and in the show's
-bar, the key M): the pieces in a new order each time, quieter while a video plays.
+bar, the key M): the pieces in a new order each time. A slider (Voices to Music, on the page and in the bar)
+sets the music against the videos' own sound, for the show and for the videos made: by default the music is
+in front and the voices quieter. A scene of a video lasts between two lengths set on the page (6 to 12 s at
+first): a shorter moment gets some of the video around it. Next always answers at once: when the next shot
+is still coming from the cloud the bar says so, and Next again goes further.
 
 **360 videos** in Memories get a view that follows the people, as a camera operator would: turned to the
 person, close enough that they are about half of the picture's height, wider while others are near them, never

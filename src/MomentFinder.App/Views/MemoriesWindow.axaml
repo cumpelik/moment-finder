@@ -105,12 +105,25 @@
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                     <ToggleButton IsChecked="{Binding MusicOn}" IsVisible="{Binding HasMusic}" Margin="0,0,6,0"
-                                  ToolTip.Tip="Music from your music folder under the show (M); it goes quieter while a video plays">
+                                  ToolTip.Tip="Music from your music folder under the show (M)">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <mi:MaterialIcon Kind="MusicNoteOutline" />
                             <TextBlock Text="Music" VerticalAlignment="Center" />
                         </StackPanel>
                     </ToggleButton>
+                    <!-- How loud the music is against the voices of the videos -->
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,14,0" IsVisible="{Binding MusicOn}"
+                                ToolTip.Tip="The music against the sound of the videos (voices, wind): to the left the voices, to the right the music. The videos you make use the same.">
+                        <TextBlock Text="Voices" Opacity="0.75" VerticalAlignment="Center" />
+                        <Slider Minimum="0" Maximum="100" Value="{Binding Balance}" Width="110" VerticalAlignment="Center">
+                            <Slider.Resources>
+                                <SolidColorBrush x:Key="SliderTrackValueFill" Color="White" />
+                                <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="White" />
+                                <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="White" />
+                            </Slider.Resources>
+                        </Slider>
+                        <TextBlock Text="Music" Opacity="0.75" VerticalAlignment="Center" />
+                    </StackPanel>
                     <Button Command="{Binding ToggleMuteCommand}" ToolTip.Tip="Sound on / off (Up / Down: volume)">
                         <Panel>
                             <mi:MaterialIcon Kind="VolumeHigh" IsVisible="{Binding !IsMuted}" />

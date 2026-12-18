@@ -111,7 +111,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Movies = new MovieJobsViewModel(host.Movies);
         Memories = new MemoriesViewModel(host, Thumbnails, Movies);
         Memories.PlayRequested += shots => MemoriesPlayerRequested?.Invoke(
-            new MemoriesPlayerViewModel(shots, this, Memories.HasMusic ? Memories.MusicFolder : null, Memories.PlayMusic), shots);
+            new MemoriesPlayerViewModel(shots, this, Memories.HasMusic ? Memories.MusicFolder : null, Memories.PlayMusic, Memories.MusicBalance), shots);
         host.Identity.Changed += () => Dispatcher.UIThread.Post(() =>
         {
             RebuildSidebar();

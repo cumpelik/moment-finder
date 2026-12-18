@@ -56,7 +56,7 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
           bucket export <name> <folder> [--no-numbers]
           memories [--person <name>]... [--together] [--source <id>] [--folder <folder>] [--years <from>-<to>]
                    [--photos | --videos] [--newest | --shuffle] [--per-year <min> | --total <min>]
-                   [--photo-seconds <n>] [--moment-seconds <n>] [--prepare-360] [--movie <file.mp4> [--music <folder>]]
+                   [--photo-seconds <n>] [--min-moment-seconds <n>] [--moment-seconds <n>] [--prepare-360] [--movie <file.mp4> [--music <folder>]]
                                            what Memories plays: the photos and video moments of people, a place and years;
                                            with --movie they are made into a video file (music from the folder under it)
         """);
@@ -577,6 +577,7 @@ async Task<int> MemoriesCommand(string[] a)
                 case "--total": o = o with { Length = MemoriesLength.InTotal, TotalMinutes = Number() }; break;
                 case "--photo-seconds": o = o with { PhotoSeconds = Number() }; break;
                 case "--moment-seconds": o = o with { MomentSeconds = Number() }; break;
+                case "--min-moment-seconds": o = o with { MinMomentSeconds = Number() }; break;
                 case "--movie": movie = Path.GetFullPath(Value()); break;
                 case "--music": music = Path.GetFullPath(Value()); break;
                 case "--prepare-360": o = o with { Prepare360 = true }; break;

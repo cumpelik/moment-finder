@@ -48,6 +48,8 @@ public sealed record MemoriesOptions
     public int PhotoSeconds { get; init; } = 5;
     /// <summary>The longest a single moment of a video plays (its middle is taken when it is longer).</summary>
     public int MomentSeconds { get; init; } = 12;
+    /// <summary>The shortest a scene of a video plays: a shorter moment gets some of the video around it.</summary>
+    public int MinMomentSeconds { get; init; } = 6;
     /// <summary>
     /// 360 videos that are not ready (only in the cloud, without a playing copy) are taken too: a video made of them
     /// downloads them first. Off: only those that are ready.

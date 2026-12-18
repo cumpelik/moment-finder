@@ -147,8 +147,12 @@
                         <TextBlock Text="s" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="8" IsEnabled="{Binding HasVideos}">
-                        <TextBlock Text="A moment of a video plays at most" />
-                        <NumericUpDown Value="{Binding MomentSeconds}" Minimum="3" Maximum="300" />
+                        <TextBlock Text="A scene of a video lasts from" />
+                        <NumericUpDown Value="{Binding MinMomentSeconds}" Minimum="1" Maximum="300"
+                                       ToolTip.Tip="A shorter moment gets some of the video around it, so the scenes do not change too quickly" />
+                        <TextBlock Text="to" />
+                        <NumericUpDown Value="{Binding MomentSeconds}" Minimum="3" Maximum="300"
+                                       ToolTip.Tip="A longer moment plays its middle; a long ride in a 360 video gives several scenes" />
                         <TextBlock Text="s" />
                     </StackPanel>
                 </StackPanel>
@@ -162,7 +166,13 @@
                             ToolTip.Tip="A folder with music (mp3, m4a, flac, ogg, wav): pieces of it play under the show and under every video you make, quieter while a video has its own sound" />
                     <Button Command="{Binding NoMusicCommand}" Content="No music" IsVisible="{Binding HasMusic}" Margin="0,0,18,0" />
                     <CheckBox IsChecked="{Binding PlayMusic}" Content="Also while playing here" IsVisible="{Binding HasMusic}" VerticalAlignment="Center"
-                              ToolTip.Tip="Off: the music is only in the videos you make. The show has the same switch in its bar." />
+                              Margin="0,0,22,0" ToolTip.Tip="Off: the music is only in the videos you make. The show has the same switch in its bar." />
+                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasMusic}" VerticalAlignment="Center"
+                                ToolTip.Tip="The music against the sound of the videos (voices, wind): to the left the voices, to the right the music. For the show and for the videos you make.">
+                        <TextBlock Text="Voices" Classes="muted" VerticalAlignment="Center" />
+                        <Slider Minimum="0" Maximum="100" Value="{Binding MusicBalance}" Width="140" VerticalAlignment="Center" />
+                        <TextBlock Text="Music" Classes="muted" VerticalAlignment="Center" />
+                    </StackPanel>
                 </WrapPanel>
 
                 <!-- For Make a video: what it opens with and where it is saved -->

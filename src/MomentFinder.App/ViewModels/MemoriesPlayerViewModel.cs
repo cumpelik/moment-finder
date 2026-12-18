@@ -109,10 +109,12 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
 
     /// <param name="musicFolder">A folder with music to play under the show; null: none.</param>
     /// <param name="musicOn">The music plays from the start (the user's choice of the last time).</param>
-    public MemoriesPlayerViewModel(IReadOnlyList<Shot> shots, MainViewModel main, string? musicFolder = null, bool musicOn = true)
+    public MemoriesPlayerViewModel(IReadOnlyList<Shot> shots, MainViewModel main, string? musicFolder = null, bool musicOn = true,
+        int balance = MusicBalance.Default)
     {
         _musicFolder = musicFolder;
         _musicOn = musicOn;
+        _balance = balance;
         HasMusic = musicFolder != null;
         _shots = shots;
         _queue = new PlayQueue<Shot>(shots);
@@ -144,9 +146,28 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
     /// <summary>The music plays (the button in the bar); remembered for the next show.</summary>
     [ObservableProperty] private bool _musicOn;
 
+    /// <summary>Music against the videos' own sound (MusicBalance), the slider in the bar; the same for the videos made.</summary>
+    [ObservableProperty] private int _balance;
+
+    partial void OnBalanceChanged(int value)
+    {
+        _main.Memories.MusicBalance = value;
+        ApplyBalance();
+    }
+
+    /// <summary>The videos turned down and the music under them as the balance says (only while the music plays).</summary>
+    private void ApplyBalance()
+    {
+        var music = MusicOn && _music != null;
+        foreach (var stage in new[] { StageA, StageB })
+            stage.Video?.SetGain(music ? MusicBalance.VideoDb(Balance) : 0);
+        if (_music != null) _music.UnderDb = MusicBalance.MusicUnderDb(Balance);
+    }
+
     partial void OnMusicOnChanged(bool value)
     {
         _main.Memories.PlayMusic = value;
+        ApplyBalance();
         if (!value) _music?.Pause();
         else if (_music != null)
         {
@@ -173,8 +194,9 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
                 return all;
             });
             if (_disposed || pieces.Length == 0 || !VideoPlayer.IsAvailable(out _)) return;
-            _music = new MusicPlayer(pieces, IsMuted ? 0 : Volume) { IsUnder = _current is { IsVideo: true } };
+            _music = new MusicPlayer(pieces, IsMuted ? 0 : Volume) { UnderDb = MusicBalance.MusicUnderDb(Balance), IsUnder = _current is { IsVideo: true } };
             _music.Start();
+            ApplyBalance();
             if (IsPaused || !MusicOn) _music.Pause();
         }
         catch (Exception e) when (e is InvalidOperationException or IOException)
@@ -446,6 +468,7 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
     private VideoPlayer CreatePlayer(MemoriesStage stage)
     {
         var video = new VideoPlayer();
+        if (MusicOn && _music != null) video.SetGain(MusicBalance.VideoDb(Balance));
         video.FrameUpdated += () =>
         {
             if (video.Frame is not { } frame) return;
@@ -570,30 +593,48 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         }
     }
 
-    /// <summary>The next shot now: at once when it is ready, otherwise the moment it is.</summary>
+    /// <summary>
+    /// The next shot now: at once when it is ready, otherwise the moment it is (said at once). Pressed again while
+    /// one is being got ready: the one after it.
+    /// </summary>
     [RelayCommand]
     public void Next()
     {
-        if (_awaiting != null) return;
         if (_queue.Next is not { } next)
         {
-            Finish();
+            if (_awaiting == null) Finish();
             return;
         }
         _queue.Skip();
-        if (ReferenceEquals(_back.Shot, next) && _back.Ready && !_fading)
+        if (_awaiting == null && ReferenceEquals(_back.Shot, next) && _back.Ready && !_fading)
         {
             Swap();
             return;
         }
-        Await(next);
+        Asked(next);
     }
 
     [RelayCommand]
     public void Previous()
     {
-        if (_awaiting != null || !_queue.Back()) return;
-        Await(_queue.Skip()!);
+        if (_awaiting != null)
+        {
+            // The one asked for is not here yet: back from it.
+            if (!_queue.Back()) return;
+            _queue.Skip();
+        }
+        if (!_queue.Back()) return;
+        Asked(_queue.Skip()!);
+    }
+
+    /// <summary>The user asked for this shot: it comes as soon as it is ready, and until then the bar says so.</summary>
+    private void Asked(Shot shot)
+    {
+        Await(shot);
+        if (_awaiting == null) return;
+        Counter = $"{_queue.Position} / {_queue.Count}";
+        Notice = "Getting it ready...";
+        Log($"asked for {shot.Item.FileName}");
     }
 
     [RelayCommand]

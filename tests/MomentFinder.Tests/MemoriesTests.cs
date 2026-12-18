@@ -133,6 +133,21 @@ public class MemoriesTests
     }
 
     [Fact]
+    public void AShortMomentGetsSomeOfTheVideoAroundIt()
+    {
+        // Two seconds in the middle of a minute: six, as much before as after.
+        Assert.Equal((28_000, 34_000), MemoriesBuilder.Fit(30_000, 32_000, 60_000, 6000, 12000));
+        // At the start or the end of the video: from there.
+        Assert.Equal((0, 6000), MemoriesBuilder.Fit(500, 2500, 60_000, 6000, 12000));
+        Assert.Equal((54_000, 60_000), MemoriesBuilder.Fit(58_000, 59_500, 60_000, 6000, 12000));
+        // A video shorter than that: all of it.
+        Assert.Equal((0, 4000), MemoriesBuilder.Fit(1000, 2000, 4000, 6000, 12000));
+        // Long enough already: as it is; too long: its middle.
+        Assert.Equal((10_000, 18_000), MemoriesBuilder.Fit(10_000, 18_000, 60_000, 6000, 12000));
+        Assert.Equal((9000, 21000), MemoriesBuilder.Fit(0, 30000, 60_000, 6000, 12000));
+    }
+
+    [Fact]
     public void ALongMomentPlaysItsMiddle()
     {
         Assert.Equal((2000, 9000), MemoriesBuilder.Middle(2000, 9000, 12000));

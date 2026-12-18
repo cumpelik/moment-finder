@@ -12,8 +12,10 @@ namespace MomentFinder.App.Video;
 /// </summary>
 public sealed class MusicPlayer : IDisposable
 {
-    /// <summary>Decibels: a little under the videos' own sound when it plays alone, well under it while a video speaks.</summary>
-    private const float Alone = -4, Under = -16, Silent = -20;
+    /// <summary>Decibels: alone (photos) as it is; the start comes up from silence.</summary>
+    private const float Alone = 0, Silent = -20;
+    /// <summary>While a video plays its sound (MusicBalance.MusicUnderDb).</summary>
+    private float _under;
 
     private readonly MediaPlayer _player;
     private readonly Equalizer _gain = new();
@@ -87,11 +89,24 @@ public sealed class MusicPlayer : IDisposable
     /// <summary>A video plays its own sound: the music goes under it, and comes back when this is false again.</summary>
     public bool IsUnder
     {
-        get => _target == Under;
+        get => _isUnder;
         set
         {
-            _target = value ? Under : Alone;
+            _isUnder = value;
+            _target = value ? _under : Alone;
             _ = RampAsync();
+        }
+    }
+
+    private bool _isUnder;
+
+    /// <summary>How far the music goes down under a video's sound (decibels, 0 not at all).</summary>
+    public double UnderDb
+    {
+        set
+        {
+            _under = (float)Math.Clamp(value, -20, 0);
+            IsUnder = _isUnder;
         }
     }
 

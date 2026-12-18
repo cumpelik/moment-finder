@@ -26,6 +26,8 @@ public sealed record MovieSpec
     public int Seed { get; init; }
     /// <summary>A 360 video only in the cloud is downloaded for it (otherwise it is left out, said why).</summary>
     public bool Prepare360 { get; init; }
+    /// <summary>Music against the videos' own sound (MusicBalance).</summary>
+    public int MusicBalance { get; init; } = Memories.MusicBalance.Default;
 
     public static MovieSpec Of(IEnumerable<Shot> shots) =>
         new() { Shots = shots.Select(s => new MovieShot(s.Item.Id, s.StartMs, s.EndMs, s.IsVideo, s.Track, s.PersonIds)).ToList() };
@@ -183,7 +185,7 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
         string said;
         try
         {
-            (done, said) = await FFmpeg.RunFfmpegAsync(JoinArgs(list, music, seconds, whole), ct);
+            (done, said) = await FFmpeg.RunFfmpegAsync(JoinArgs(list, music, seconds, whole, Voices(clips), spec.MusicBalance), ct);
         }
         catch (OperationCanceledException)
         {
@@ -479,7 +481,34 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
     /// The shots' files joined as they are (no picture is encoded again), their sound mixed with the music: the
     /// pieces one after another for the movie's length, fading in and out, turned down while the videos speak.
     /// </summary>
-    internal static List<string> JoinArgs(string listFile, IReadOnlyList<string> music, double seconds, string outFile)
+    /// <summary>When in the movie (seconds, the fades in and out included) a video plays its own sound.</summary>
+    internal static List<(double Start, double End)> Voices(IReadOnlyList<Clip> clips)
+    {
+        var voices = new List<(double, double)>();
+        var at = 0;
+        foreach (var clip in clips)
+        {
+            if (!clip.Still && clip.HasAudio) voices.Add((at / (double)Fps, (at + clip.Frames) / (double)Fps));
+            at += clip.Frames - FadeFrames;
+        }
+        return voices;
+    }
+
+    /// <summary>
+    /// The music's loudness through the movie (an ffmpeg expression of t): full alone, turned down by the balance
+    /// while a video plays its sound, over half a second at each end.
+    /// </summary>
+    internal static string MusicLevel(IReadOnlyList<(double Start, double End)> voices, int balance)
+    {
+        var under = Memories.MusicBalance.Linear(Memories.MusicBalance.MusicUnderDb(balance));
+        if (voices.Count == 0 || under >= 0.999) return "1";
+        // Inside the quotes of the filter its commas need no escaping.
+        var inside = string.Join("+", voices.Select(v => $"clip(min((t-{N(v.Start)})/0.5,({N(v.End)}-t)/0.5),0,1)"));
+        return $"1-{N(1 - under)}*min(1,{inside})";
+    }
+
+    internal static List<string> JoinArgs(string listFile, IReadOnlyList<string> music, double seconds, string outFile,
+        IReadOnlyList<(double Start, double End)>? voices = null, int balance = Memories.MusicBalance.Default)
     {
         var args = new List<string> { "-v", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", listFile };
         foreach (var piece in music) args.AddRange(["-i", piece]);
@@ -487,16 +516,16 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
             args.AddRange(["-map", "0:v", "-map", "0:a", "-c:v", "copy"]);
         else
         {
-            var filters = new List<string> { $"[0:a]aformat=sample_fmts=fltp:sample_rates={SampleRate}:channel_layouts=stereo,asplit=2[own][key]" };
+            var filters = new List<string> { $"[0:a]aformat=sample_fmts=fltp:sample_rates={SampleRate}:channel_layouts=stereo[own]" };
             for (var i = 0; i < music.Count; i++)
                 filters.Add($"[{i + 1}:a:0]aresample={SampleRate},aformat=sample_fmts=fltp:channel_layouts=stereo[m{i}]");
             var pieces = string.Concat(Enumerable.Range(0, music.Count).Select(i => $"[m{i}]"));
             var fadeOut = Math.Min(3, seconds / 4);
             filters.Add($"{pieces}concat=n={music.Count}:v=0:a=1,atrim=duration={N(seconds)},afade=t=in:st=0:d={N(Math.Min(1.5, seconds / 4))}," +
-                        $"afade=t=out:st={N(seconds - fadeOut)}:d={N(fadeOut)},volume=-7dB[music]");
-            // The music gives way to the videos' own sound and comes back after it.
-            filters.Add("[music][key]sidechaincompress=threshold=0.008:ratio=8:attack=40:release=900:knee=4[under]");
-            filters.Add("[own][under]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]");
+                        $"afade=t=out:st={N(seconds - fadeOut)}:d={N(fadeOut)},volume=-3dB,volume='{MusicLevel(voices ?? [], balance)}':eval=frame[music]");
+            // The videos' own sound as the balance says against the music.
+            filters.Add($"[own]volume={N(Memories.MusicBalance.VideoDb(balance))}dB[voices]");
+            filters.Add("[voices][music]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]");
             args.AddRange(["-filter_complex", string.Join(';', filters), "-map", "0:v", "-map", "[a]", "-c:v", "copy"]);
         }
         args.AddRange(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-video_track_timescale", "30000", "-f", "mp4", outFile]);

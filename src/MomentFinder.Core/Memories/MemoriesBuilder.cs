@@ -57,6 +57,8 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
     public MemoriesPlan Build(MemoriesOptions o, int seed = 0)
     {
         var persons = o.PersonIds.Distinct().ToList();
+        var maxMs = Math.Max(1, o.MomentSeconds) * 1000;
+        var minMs = Math.Clamp(o.MinMomentSeconds, 1, Math.Max(1, o.MomentSeconds)) * 1000;
         var items = repo.Query(new MediaFilter
         {
             SourceId = o.SourceId,
@@ -106,12 +108,15 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             {
                 if (o.Together && !persons.All(p => p == run.PersonId || run.With.Contains(p))) continue;
                 // A long run gives several shots, each following the person for a while: the best of them are taken.
-                foreach (var (start, end) in Pieces(run.StartMs, run.EndMs, o.MomentSeconds * 1000))
+                foreach (var piece in Pieces(run.StartMs, run.EndMs, maxMs, minMs))
+                {
+                    var (start, end) = Fit(piece.Start, piece.End, videos360[run.MediaId].DurationMs ?? 0, minMs, maxMs);
                     shots.Add(new Shot(videos360[run.MediaId], start, end, Run360Worth(run), ShotKind.Video)
                     {
                         Track = run.Track,
                         PersonIds = [run.PersonId],
                     });
+                }
             }
         if (videos.Count > 0)
         {
@@ -120,7 +125,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
                 foreach (var moment in video.Moments)
                 {
                     if (o.Together && !persons.All(moment.PersonIds.Contains)) continue;
-                    var (start, end) = Middle(moment.StartMs, moment.EndMs, o.MomentSeconds * 1000);
+                    var (start, end) = Fit(moment.StartMs, moment.EndMs, videos[video.MediaId].DurationMs ?? 0, minMs, maxMs);
                     shots.Add(new Shot(videos[video.MediaId], start, end, MomentWorth(moment), ShotKind.Video));
                 }
             // Nobody chosen: a video without anybody named (the view, the place) is there with one cut.
@@ -129,7 +134,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
                 var withPeople = found.Select(v => v.MediaId).ToHashSet();
                 foreach (var video in videos.Values.Where(v => !withPeople.Contains(v.Id)))
                 {
-                    var (start, end) = CalmCut(video.DurationMs ?? 0, scenes?.RowsOf(video.Id) ?? [], Math.Min(PlainCutMs, o.MomentSeconds * 1000));
+                    var (start, end) = CalmCut(video.DurationMs ?? 0, scenes?.RowsOf(video.Id) ?? [], Math.Clamp(PlainCutMs, minMs, maxMs));
                     if (end > start) shots.Add(new Shot(video, start, end, PlainVideoWorth, ShotKind.Video));
                 }
             }
@@ -163,9 +168,8 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
     /// of a 360 video), the one most worth keeps them, and the other keeps only its own seconds when they are
     /// enough for a shot. In time order.
     /// </summary>
-    internal static List<Shot> OnePerMoment(List<Shot> shots)
+    internal static List<Shot> OnePerMoment(List<Shot> shots, int least = 3000)
     {
-        const int least = 3000;
         var kept = new List<Shot>();
         foreach (var video in shots.Where(s => s.IsVideo).GroupBy(s => s.Item.Id))
         {
@@ -191,16 +195,31 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
     /// The pieces of a long run: one when it is short enough, otherwise one after another, each as long as a moment
     /// may be (the rest at the end too when it is not too short).
     /// </summary>
-    internal static List<(int Start, int End)> Pieces(int start, int end, int maxMs)
+    internal static List<(int Start, int End)> Pieces(int start, int end, int maxMs, int minMs = 4000)
     {
         if (maxMs <= 0 || end - start <= maxMs) return [(start, end)];
         var pieces = new List<(int, int)>();
         for (var from = start; from < end; from += maxMs)
         {
             var to = Math.Min(end, from + maxMs);
-            if (to - from >= Math.Min(4000, maxMs / 2) || pieces.Count == 0) pieces.Add((from, to));
+            if (to - from >= Math.Min(minMs, maxMs / 2) || pieces.Count == 0) pieces.Add((from, to));
         }
         return pieces;
+    }
+
+    /// <summary>
+    /// A part of a video as long as a scene may be: its middle when longer than maxMs, more of the video around it
+    /// (as much before as after, within the video) when shorter than minMs.
+    /// </summary>
+    internal static (int Start, int End) Fit(int start, int end, long durationMs, int minMs, int maxMs)
+    {
+        (start, end) = Middle(start, end, maxMs);
+        var missing = minMs - (end - start);
+        if (missing <= 0) return (start, end);
+        var length = durationMs > 0 ? (int)Math.Min(durationMs, Math.Min(minMs, maxMs)) : Math.Min(minMs, maxMs);
+        var from = Math.Max(0, start - missing / 2);
+        if (durationMs > 0) from = (int)Math.Min(from, durationMs - length);
+        return (Math.Max(0, from), Math.Max(0, from) + length);
     }
 
     private static long Ms(int year) => new DateTimeOffset(year, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
@@ -296,7 +315,8 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
     /// <summary>What fits the asked length, in the asked order.</summary>
     internal static List<Shot> Choose(IReadOnlyList<Shot> all, MemoriesOptions o, int seed)
     {
-        var inTime = OnePerMoment(all.OrderBy(s => s.Item.TakenAt).ThenBy(s => s.Item.Id).ThenBy(s => s.StartMs).ToList());
+        var inTime = OnePerMoment(all.OrderBy(s => s.Item.TakenAt).ThenBy(s => s.Item.Id).ThenBy(s => s.StartMs).ToList(),
+            Math.Min(o.MinMomentSeconds, o.MomentSeconds) * 1000);
         var chosen = o.Length switch
         {
             MemoriesLength.PerYear => inTime.GroupBy(s => s.Item.Taken.Year).SelectMany(year => Fill(year.ToList(), o.PerYearMinutes * 60_000L)).ToList(),

@@ -312,6 +312,19 @@ public sealed class VideoPlayer : IDisposable
         set => _player.Volume = Math.Clamp(value, 0, 100);
     }
 
+    private Equalizer? _gain;
+
+    /// <summary>
+    /// This player's sound turned down (decibels, -20..0), beside the volume: on Windows libVLC's volume is one for
+    /// all players of the application, so music and video are balanced with this.
+    /// </summary>
+    public void SetGain(double db) => Run(() =>
+    {
+        _gain ??= new Equalizer();
+        _gain.SetPreamp((float)Math.Clamp(db, -20, 20));
+        _player.SetEqualizer(_gain);
+    });
+
     /// <summary>In the queue, so a following Play cannot be overtaken.</summary>
     public void Stop()
     {
@@ -479,6 +492,7 @@ public sealed class VideoPlayer : IDisposable
             player.Stop();
             player.Dispose();
             media?.Dispose();
+            _gain?.Dispose();
         });
     }
 }

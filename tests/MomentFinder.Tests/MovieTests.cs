@@ -89,10 +89,16 @@ public class MovieTests
         Assert.Equal(["a.mp3", "b.mp3", "a.mp3"], MovieRenderer.Pieces(music, 100));
         Assert.Empty(MovieRenderer.Pieces([], 100));
 
-        var with = MovieRenderer.JoinArgs("shots.txt", ["a.mp3", "b.mp3"], 60, "out.mp4");
+        var with = MovieRenderer.JoinArgs("shots.txt", ["a.mp3", "b.mp3"], 60, "out.mp4", [(10, 20)], 75);
         var filters = Filters(with);
         Assert.Contains("[m0][m1]concat=n=2:v=0:a=1,atrim=duration=60", filters);
-        Assert.Contains("sidechaincompress", filters);
+        // The balance towards the music: the voices turned down, the music full also under them.
+        Assert.Contains("[own]volume=-10dB", filters);
+        Assert.Contains("volume='1'", filters);
+        // Towards the voices: the music goes down while a video speaks, over half a second.
+        var voices = Filters(MovieRenderer.JoinArgs("shots.txt", ["a.mp3"], 60, "out.mp4", [(10, 20)], 25));
+        Assert.Contains("[own]volume=0dB", voices);
+        Assert.Contains("clip(min((t-10)/0.5,(20-t)/0.5),0,1)", voices);
         // The pictures are never encoded again.
         Assert.Equal("copy", with[with.IndexOf("-c:v") + 1]);
         var without = MovieRenderer.JoinArgs("shots.txt", [], 60, "out.mp4");

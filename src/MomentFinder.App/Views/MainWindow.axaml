@@ -343,7 +343,7 @@
                     <TabItem Header="Home">
                         <Border Classes="band">
                             <StackPanel Orientation="Horizontal">
-                                <Border Classes="rgroup">
+                                <Border Classes="rgroup" IsVisible="{Binding IsGridMode}">
                                     <DockPanel>
                                         <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Play" />
                                         <StackPanel Orientation="Horizontal">
@@ -353,7 +353,7 @@
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
-                                <Border Classes="rgroup">
+                                <Border Classes="rgroup" IsVisible="{Binding IsGridMode}">
                                     <DockPanel>
                                         <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Bucket" />
                                         <StackPanel Orientation="Horizontal">
@@ -847,6 +847,44 @@
                                             <views:RibbonButton Icon="PlaylistRemove" Text="Clear the finished ones" Command="{Binding CloudJobs.ClearDoneCommand}"
                                                                 IsEnabled="{Binding CloudJobs.HasDone}"
                                                                 ToolTip.ShowOnDisabled="True" ToolTip.Tip="Takes the finished ones off the list; what they did stays done" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+
+                    <TabItem x:Name="MemoriesTab" Classes="context" IsVisible="{Binding IsMemoriesMode}">
+                        <TabItem.Header>
+                            <TextBlock Classes="contexttab" Text="Memories" />
+                        </TabItem.Header>
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="What is shown below" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="PlayCircleOutline" Text="Play" Command="{Binding Memories.PlayCommand}"
+                                                                IsEnabled="{Binding Memories.HasShots}" ToolTip.ShowOnDisabled="True"
+                                                                ToolTip.Tip="Plays what is shown below, in this order (P)" />
+                                            <views:RibbonButton Icon="MovieOpenPlayOutline" Text="Make a video" Command="{Binding Memories.MakeVideoCommand}"
+                                                                IsEnabled="{Binding Memories.HasShots}" ToolTip.ShowOnDisabled="True"
+                                                                ToolTip.Tip="Makes a video file of what is shown below, in the background" />
+                                            <views:RibbonButton Icon="Restore" Text="Put back what was taken out" Command="{Binding Memories.PutBackCommand}"
+                                                                IsEnabled="{Binding Memories.HasRemoved}" ToolTip.ShowOnDisabled="True"
+                                                                ToolTip.Tip="The shots taken out with their cross come back" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Music" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="FolderMusicOutline" Text="Music folder..." Click="OnChooseMusic"
+                                                                ToolTip.Tip="A folder with music: pieces of it play under the show and under the videos you make" />
+                                            <views:RibbonToggle Icon="MusicNoteOutline" Text="Also while playing" IsChecked="{Binding Memories.PlayMusic}"
+                                                                IsEnabled="{Binding Memories.HasMusic}" ToolTip.ShowOnDisabled="True"
+                                                                ToolTip.Tip="Off: the music is only in the videos you make" />
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>

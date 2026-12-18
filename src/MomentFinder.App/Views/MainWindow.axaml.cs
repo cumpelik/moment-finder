@@ -104,6 +104,9 @@ public partial class MainWindow : Window
         if (e.PropertyName == nameof(MainViewModel.SidebarVisible)) ApplySidebar();
         if (e.PropertyName == nameof(MainViewModel.SelectedSidebarItem)) ApplySidebarSelection();
         if (e.PropertyName == nameof(MainViewModel.ShowGroupTree)) ApplyGroupTree();
+        // The page Memories has its own tab: shown with it (Home's buttons are for the photos, not there).
+        if (e.PropertyName == nameof(MainViewModel.IsMemoriesMode) && _vm?.IsMemoriesMode == true)
+            Dispatcher.UIThread.Post(() => Ribbon.SelectedItem = MemoriesTab, DispatcherPriority.Loaded);
     }
 
     private void OnResultsReset()
@@ -914,6 +917,14 @@ public partial class MainWindow : Window
     private void OnRescanEntry(object? sender, RoutedEventArgs e)
     {
         if (EntryOf(sender) is { Kind: SidebarKind.Source } entry) _vm?.Rescan(entry);
+    }
+
+    /// <summary>The music folder of Memories, from its tab.</summary>
+    private async void OnChooseMusic(object? sender, RoutedEventArgs e)
+    {
+        if (_vm == null) return;
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "The folder with your music" });
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) _vm.Memories.MusicFolder = path;
     }
 
     /// <summary>The memories of a person or a folder (the one right clicked, or the one chosen on the left): the page opens for it.</summary>

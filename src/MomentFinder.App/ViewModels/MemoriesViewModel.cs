@@ -71,6 +71,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         Movies = movies;
         _musicFolder = host.Db.GetSetting("music_folder") ?? "";
         _playMusic = host.Db.GetSetting("memories_music") != "0";
+        _musicBalance = int.TryParse(host.Db.GetSetting("music_balance"), out var balance) ? Math.Clamp(balance, 0, 100) : Memories.MusicBalance.Default;
         _moviesFolder = host.Db.GetSetting("movies_folder") is { Length: > 0 } chosen ? chosen : DefaultMoviesFolder();
         _debounce = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) =>
         {
@@ -247,7 +248,21 @@ public sealed partial class MemoriesViewModel : ObservableObject
     }
 
     partial void OnPhotoSecondsChanged(int value) => Changed();
-    partial void OnMomentSecondsChanged(int value) => Changed();
+    /// <summary>The shortest a scene of a video plays (MemoriesOptions.MinMomentSeconds).</summary>
+    [ObservableProperty] private int _minMomentSeconds = 6;
+
+    partial void OnMomentSecondsChanged(int value)
+    {
+        // From never more than to: the other end follows.
+        if (!_setting && MinMomentSeconds > value) MinMomentSeconds = value;
+        Changed();
+    }
+
+    partial void OnMinMomentSecondsChanged(int value)
+    {
+        if (!_setting && MomentSeconds < value) MomentSeconds = value;
+        Changed();
+    }
 
     // ---- the proposal ----
 
@@ -276,6 +291,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         TotalMinutes = Math.Max(1, TotalMinutes),
         PhotoSeconds = Math.Max(1, PhotoSeconds),
         MomentSeconds = Math.Max(3, MomentSeconds),
+        MinMomentSeconds = Math.Clamp(MinMomentSeconds, 1, Math.Max(3, MomentSeconds)),
         Prepare360 = Prepare360,
     };
 
@@ -440,6 +456,11 @@ public sealed partial class MemoriesViewModel : ObservableObject
 
     partial void OnPlayMusicChanged(bool value) => _host.Db.SetSettingSoon("memories_music", value ? "1" : "0");
 
+    /// <summary>Music against the videos' own sound (MusicBalance): for the show and for the videos made.</summary>
+    [ObservableProperty] private int _musicBalance;
+
+    partial void OnMusicBalanceChanged(int value) => _host.Db.SetSettingSoon("music_balance", value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
     /// <summary>Where the videos are saved.</summary>
     [ObservableProperty] private string _moviesFolder;
 
@@ -476,7 +497,8 @@ public sealed partial class MemoriesViewModel : ObservableObject
         var file = Path.Combine(MoviesFolder, name + ".mp4");
         for (var n = 2; File.Exists(file) || Movies.Rows.Any(r => r.Open && r.OutFile == file); n++)
             file = Path.Combine(MoviesFolder, $"{name} ({n}).mp4");
-        var spec = MovieSpec.Of(shots) with { Title = title, MusicFolder = HasMusic ? MusicFolder : null, Seed = Environment.TickCount, Prepare360 = Prepare360 };
+        var spec = MovieSpec.Of(shots) with { Title = title, MusicFolder = HasMusic ? MusicFolder : null, Seed = Environment.TickCount, Prepare360 = Prepare360,
+            MusicBalance = MusicBalance };
         var work = _host.Movies.NewWorkDir();
         if (title.Length > 0)
             try
@@ -520,6 +542,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         TotalMinutes = o.TotalMinutes;
         PhotoSeconds = o.PhotoSeconds;
         MomentSeconds = o.MomentSeconds;
+        MinMomentSeconds = o.MinMomentSeconds;
         Prepare360 = o.Prepare360;
         _savedPlace = (o.SourceId, o.Folder ?? "");
         _savedYears = (o.FromYear, o.ToYear);
