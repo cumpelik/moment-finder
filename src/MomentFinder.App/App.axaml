@@ -37,7 +37,8 @@
             <SolidColorBrush x:Key="SelectionBrush" Color="#FF3B82F6" />
             <SolidColorBrush x:Key="BucketBadgeBrush" Color="#FFF59E0B" />
 
-            <FontFamily x:Key="ContentControlThemeFontFamily">fonts:Inter#Inter, $Default</FontFamily>
+            <!-- The system's own UI font where there is one (Windows), the bundled Inter elsewhere -->
+            <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable Text, Segoe UI, fonts:Inter#Inter, $Default</FontFamily>
         </ResourceDictionary>
     </Application.Resources>
 
