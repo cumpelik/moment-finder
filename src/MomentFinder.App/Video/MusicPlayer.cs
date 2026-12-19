@@ -29,6 +29,10 @@ public sealed class MusicPlayer : IDisposable
     private float _target = Alone;
     private int _ramp;
     private volatile bool _disposed;
+    /// <summary>The piece playing (for its beats).</summary>
+    private volatile string? _piece;
+    private long _lastTime = -1;
+    private readonly System.Diagnostics.Stopwatch _sinceTime = new();
 
     /// <summary>The pieces in the order they play. Needs libVLC loaded (VideoPlayer.IsAvailable).</summary>
     public MusicPlayer(IReadOnlyList<string> pieces, int volume)
@@ -68,7 +72,10 @@ public sealed class MusicPlayer : IDisposable
     {
         if (_pieces.Count == 0) return;
         var old = _media;
-        var media = _media = new VlcMedia(VideoPlayer.Shared!, _pieces[_next++ % _pieces.Count], FromType.FromPath);
+        var path = _pieces[_next++ % _pieces.Count];
+        var media = _media = new VlcMedia(VideoPlayer.Shared!, path, FromType.FromPath);
+        _piece = path;
+        _lastTime = -1;
         // Only its sound: a cover picture in the file opens no window.
         media.AddOption(":no-video");
         _player.Play(media);
@@ -113,6 +120,34 @@ public sealed class MusicPlayer : IDisposable
     public int Volume
     {
         set => _player.Volume = Math.Clamp(value, 0, 100);
+    }
+
+    /// <summary>
+    /// The piece playing and how far it is (seconds), for changing the shots on its beat; null when it does not play.
+    /// libVLC tells the time in steps: between them it is counted on.
+    /// </summary>
+    public (string Piece, double Seconds)? Now
+    {
+        get
+        {
+            if (_disposed || _piece is not { } piece) return null;
+            try
+            {
+                if (_player.State != VLCState.Playing) return null;
+                var time = _player.Time;
+                if (time < 0) return null;
+                if (time != _lastTime)
+                {
+                    _lastTime = time;
+                    _sinceTime.Restart();
+                }
+                return (piece, (time + Math.Min(_sinceTime.ElapsedMilliseconds, 1000)) / 1000.0);
+            }
+            catch (Exception e) when (e is VLCException or ObjectDisposedException)
+            {
+                return null;
+            }
+        }
     }
 
     /// <summary>What it does now, for the show's log.</summary>

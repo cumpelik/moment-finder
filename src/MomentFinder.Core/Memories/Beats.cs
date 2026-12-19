@@ -29,6 +29,32 @@ public static class Beats
     /// </summary>
     private const double MinRise = 1, MinClarity = 0.1;
 
+    /// <summary>How far (seconds) a change of shots moves to get onto a beat.</summary>
+    public const double Reach = 1.2;
+
+    /// <summary>
+    /// The beat a change of shots goes to, near when it would be (change, seconds of the music) and between earliest
+    /// and latest: the first beat of a bar most, the third one next, any beat otherwise, a strong one more than a
+    /// weak one, a near one more than a far one. Null: none there.
+    /// </summary>
+    public static Beat? Best(IReadOnlyList<Beat> beats, double change, double earliest, double latest)
+    {
+        Beat? best = null;
+        var bestValue = double.NegativeInfinity;
+        foreach (var beat in beats)
+        {
+            var off = Math.Abs(beat.Seconds - change);
+            if (off > Reach || beat.Seconds < earliest || beat.Seconds > latest) continue;
+            var value = (beat.Downbeat ? 1 : beat.HalfBar ? 0.6 : 0.3) * (0.5 + 0.5 * beat.Strength) - 0.4 * off / Reach;
+            if (value > bestValue)
+            {
+                bestValue = value;
+                best = beat;
+            }
+        }
+        return best;
+    }
+
     /// <summary>The beats of the first seconds of a file; empty when it cannot be read or has no beat.</summary>
     public static async Task<List<Beat>> OfAsync(string file, double seconds, CancellationToken ct)
     {

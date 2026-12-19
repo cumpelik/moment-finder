@@ -458,42 +458,26 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
     /// The shots' files joined as they are (no picture is encoded again), their sound mixed with the music: the
     /// pieces one after another for the movie's length, fading in and out, turned down while the videos speak.
     /// </summary>
-    /// <summary>How far (seconds) a change of shots moves to get onto a beat.</summary>
-    private const double BeatReach = 1.2;
-
     /// <summary>
     /// The shots made a little longer or shorter so each change (the middle of its fade) falls on a beat of the
-    /// music: the first beat of a bar most, the third one next, any beat otherwise, a strong one more than a weak
-    /// one, a near one more than a far one. A video is never longer than what it has after its start, a view of a
-    /// 360 video never longer than it was made, and no shot shorter than a second.
+    /// music (Beats.Best). A video is never longer than what it has after its start, a view of a 360 video never
+    /// longer than it was made, and no shot shorter than a second.
     /// </summary>
     internal static List<Clip> OnBeats(IReadOnlyList<Clip> clips, IReadOnlyList<Beat> beats)
     {
         var result = clips.ToList();
         if (beats.Count == 0) return result;
         var at = 0;
+        var reach = (int)(Beats.Reach * Fps);
         for (var i = 0; i < result.Count - 1; i++)
         {
             var clip = result[i];
-            var change = (at + clip.Frames - FadeFrames / 2.0) / Fps;
-            var least = Math.Max(2 * FadeFrames, clip.Frames - (int)(BeatReach * Fps));
-            var most = Math.Min(clip.MaxFrames ?? int.MaxValue, clip.Frames + (int)(BeatReach * Fps));
-            var best = -1;
-            var bestValue = double.NegativeInfinity;
-            foreach (var beat in beats)
-            {
-                var off = Math.Abs(beat.Seconds - change);
-                if (off > BeatReach) continue;
-                var frames = (int)Math.Round(beat.Seconds * Fps - at + FadeFrames / 2.0);
-                if (frames < least || frames > most) continue;
-                var value = (beat.Downbeat ? 1 : beat.HalfBar ? 0.6 : 0.3) * (0.5 + 0.5 * beat.Strength) - 0.4 * off / BeatReach;
-                if (value > bestValue)
-                {
-                    bestValue = value;
-                    best = frames;
-                }
-            }
-            if (best > 0) result[i] = clip with { Frames = best };
+            var least = Math.Max(2 * FadeFrames, clip.Frames - reach);
+            var most = Math.Min(clip.MaxFrames ?? int.MaxValue, clip.Frames + reach);
+            // The change in seconds of the music for a length in pictures.
+            double Change(int frames) => (at + frames - FadeFrames / 2.0) / Fps;
+            if (most >= least && Beats.Best(beats, Change(clip.Frames), Change(least), Change(most)) is { } beat)
+                result[i] = clip with { Frames = Math.Clamp((int)Math.Round(beat.Seconds * Fps - at + FadeFrames / 2.0), least, most) };
             at += result[i].Frames - FadeFrames;
         }
         return result;

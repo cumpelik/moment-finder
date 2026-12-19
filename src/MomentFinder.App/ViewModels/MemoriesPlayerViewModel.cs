@@ -248,6 +248,7 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
             if (_disposed || pieces.Length == 0 || !VideoPlayer.IsAvailable(out _)) return;
             _music = new MusicPlayer(pieces, IsMuted ? 0 : Volume) { UnderDb = MusicBalance.MusicUnderDb(Balance), IsUnder = _current is { IsVideo: true } };
             _music.Start();
+            _ = ListenAsync(pieces);
             ApplyBalance();
             if (IsPaused || !MusicOn) _music.Pause();
         }
@@ -255,6 +256,51 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         {
             // No libVLC or the folder is away: the show plays without music.
         }
+    }
+
+    /// <summary>The beats of the pieces of music, found one after another in the order they play.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<Beat>> _beats = new();
+
+    private async Task ListenAsync(IReadOnlyList<string> pieces)
+    {
+        foreach (var piece in pieces.Take(30))
+        {
+            if (_disposed) return;
+            try
+            {
+                _beats[piece] = await Task.Run(() => Beats.OfAsync(piece, 900, _closing.Token));
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception e) when (e is IOException or InvalidOperationException)
+            {
+                _beats[piece] = [];
+            }
+        }
+    }
+
+    /// <summary>How long the shot on screen stays: its own length, moved so the change falls on a beat of the music.</summary>
+    private long _lengthMs;
+    private bool _changeSet;
+
+    /// <summary>
+    /// The length of the shot that just came on screen, so the next one comes on a beat (the middle of the fade on
+    /// it, Beats.Best). A view of a 360 video is never longer than it was made, a video never longer than it is.
+    /// </summary>
+    private long LengthOnBeat(Shot shot)
+    {
+        if (!MusicOn || _music?.Now is not { } now || !_beats.TryGetValue(now.Piece, out var beats) || beats.Count == 0) return shot.LengthMs;
+        var half = FadeMs / 2000.0;
+        var length = shot.LengthMs / 1000.0;
+        var longest = shot.Is360 ? length
+            : shot.IsVideo ? (shot.Item.DurationMs is { } whole ? Math.Min(length + Beats.Reach, (whole - shot.StartMs) / 1000.0 - 0.1) : length)
+            : length + Beats.Reach;
+        var shortest = Math.Min(length, Math.Max(2, length - Beats.Reach));
+        return Beats.Best(beats, now.Seconds + length + half, now.Seconds + shortest + half, now.Seconds + longest + half) is { } beat
+            ? (long)Math.Round((beat.Seconds - half - now.Seconds) * 1000)
+            : shot.LengthMs;
     }
 
     // ---- the turn of the next shot ----
@@ -273,8 +319,22 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         }
         if (_current != null)
         {
-            var over = _front.Ended || _clock.ElapsedMilliseconds >= _current.LengthMs;
-            if (!over) return;
+            var left = _lengthMs - _clock.ElapsedMilliseconds;
+            var over = _front.Ended || left <= 0;
+            if (!over)
+            {
+                // The change on the beat to the moment, not at the next tick.
+                if (left < 100 && !_changeSet)
+                {
+                    _changeSet = true;
+                    DispatcherTimer.RunOnce(() =>
+                    {
+                        _changeSet = false;
+                        Tick();
+                    }, TimeSpan.FromMilliseconds(Math.Max(1, left)));
+                }
+                return;
+            }
             if (!_late.IsRunning) _late.Restart();
             if (_queue.IsDone)
             {
@@ -375,6 +435,9 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         ShowCaption();
         if (_music != null) _music.IsUnder = _current is { IsVideo: true };
         else _ = StartMusicAsync();
+        _lengthMs = _current is { } shown ? LengthOnBeat(shown) : 0;
+        if (_current != null && _lengthMs != _current.LengthMs && _music?.Now is { } music)
+            Log($"on the beat: {_lengthMs} ms instead of {_current.LengthMs}, the change at {music.Seconds + (_lengthMs + FadeMs / 2) / 1000.0:0.00} s of {Path.GetFileName(music.Piece)}");
         Log($"show {_queue.Position}/{_queue.Count} {_current?.Item.FileName} {(_current?.IsVideo == true ? $"{_current.StartMs}..{_current.EndMs}" : "photo")} late {gap} ms" +
             (_music != null ? $", music {_music.State}" : ""));
 
