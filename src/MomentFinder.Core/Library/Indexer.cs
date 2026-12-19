@@ -584,10 +584,32 @@ public sealed class Indexer : IDisposable
         if (batch.Count == 0) return false;
         var stats = _repo.Stats(AnalysisVersion);
         var done = (int)stats.Analyzed;
+        // Cloud videos (and 360 photos) are read whole: the next ones come while the model looks at this one. One
+        // after another, the line stood still during each analysis and the model waited for each download.
+        using var ahead = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var fetched = FetchAhead(batch, i => i.IsVideo || Fisheye360.IsDualFisheye(i.FullPath), ahead.Token);
+        try
+        {
+            // Each item waits for its own download, not in the queue of the ones coming after it.
+            var arrived = batch.Zip(fetched).ToDictionary(p => p.First.Id, p => p.Second);
+            await AnalyzeBatchAsync(batch, arrived, model, index, stats, done, ct);
+        }
+        finally
+        {
+            // Paused or stopped: what was not needed yet stops coming.
+            ahead.Cancel();
+            await Task.WhenAll(fetched);
+        }
+        return true;
+    }
 
+    private async Task AnalyzeBatchAsync(List<MediaItem> batch, Dictionary<long, Task> arrived, ISceneModel model, IVectorIndex index, LibraryStats stats, int done,
+        CancellationToken ct)
+    {
         // 360 photos: views all around, like the frames of a 360 video.
         foreach (var photo in batch.Where(i => !i.IsVideo && Fisheye360.IsDualFisheye(i.FullPath)))
         {
+            await arrived[photo.Id];
             var local = await Cloud.MediaFiles.LocalPathAsync(photo, ct);
             var (lens0, lens1) = await Task.Run(() => Fisheye360.SplitSideBySide(RgbImage.Load(local, 2048)), ct);
             await Embed360Async(photo, local, [(0, lens0, lens1)], model, index, ct);
@@ -610,6 +632,7 @@ public sealed class Indexer : IDisposable
         foreach (var video in batch.Where(i => i.IsVideo))
         {
             if (_paused || IsPaused(WorkStage.Search)) break;
+            await arrived[video.Id];
             await AnalyzeVideoAsync(video, model, index, ct);
             _repo.SetAnalysisVersion(video.Id, AnalysisVersion);
             Report(new IndexerStatus(IndexerPhase.Analysis, "Learning what is in the pictures, for the search", ++done, (int)stats.Total, false, WorkStage.Search));
@@ -624,7 +647,6 @@ public sealed class Indexer : IDisposable
                 await LookForPeopleAsync(video, ct);
             }
         }
-        return true;
     }
 
     /// <summary>
@@ -643,11 +665,7 @@ public sealed class Indexer : IDisposable
         // The cloud files of the batch come a few at once while the model looks at the ones before. One after another,
         // a photo took seconds over its single connection and the model waited for each.
         using var ahead = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        // Not more than half the cache ahead: 24 videos of a 360 camera are 100 GB, and the cache would throw the
-        // first ones out again before they were looked at.
-        var room = (long)(Cloud.MediaFiles.CacheLimitGb * 1024 * 1024 * 1024 / 2);
-        long coming = 0;
-        var fetched = batch.Select(item => item.Remote == null || (coming += item.Size) > room ? Task.CompletedTask : FetchAheadAsync(item, ahead.Token)).ToList();
+        var fetched = FetchAhead(batch, _ => true, ahead.Token);
         try
         {
             for (var i = 0; i < batch.Count; i++)
@@ -699,6 +717,21 @@ public sealed class Indexer : IDisposable
         void Say(string step) => Report(new IndexerStatus(IndexerPhase.People, "Who is who: " + char.ToLowerInvariant(step[0]) + step[1..], 0, 0, false, WorkStage.Matching));
         await Task.Run(() => _identity!.Recompute(Say), ct);
         _lastIdentity = DateTime.UtcNow;
+    }
+
+    /// <summary>
+    /// The cloud files of a batch that the analysis reads whole, started coming (MediaFiles lets a few come at once):
+    /// one task per item of the batch, done at once for those that need nothing.
+    /// </summary>
+    private static List<Task> FetchAhead(List<MediaItem> batch, Func<MediaItem, bool> needsFile, CancellationToken ct)
+    {
+        // Not more than half the cache ahead: 24 videos of a 360 camera are 100 GB, and the cache would throw the
+        // first ones out again before they were looked at.
+        var room = (long)(Cloud.MediaFiles.CacheLimitGb * 1024 * 1024 * 1024 / 2);
+        long coming = 0;
+        return batch.Select(item => item.Remote == null || !needsFile(item) || (coming += item.Size) > room
+            ? Task.CompletedTask
+            : FetchAheadAsync(item, ct)).ToList();
     }
 
     /// <summary>
