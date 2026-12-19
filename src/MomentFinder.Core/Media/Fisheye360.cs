@@ -53,16 +53,24 @@ public static class Fisheye360
     {
         var m = model ?? LensModel.Default;
         var (cx, cy) = (m.Cx0, m.Cy0);
+        var f = m.F;
         if (lens == 1)
         {
             // The back lens looks the other way (its right is the world's left), turned a little against the front one.
+            if (m.TiltX1 != 0 || m.TiltY1 != 0)
+            {
+                var (tx, ty) = (m.TiltX1 * Math.PI / 180, m.TiltY1 * Math.PI / 180);
+                (y, z) = (y * Math.Cos(tx) - z * Math.Sin(tx), y * Math.Sin(tx) + z * Math.Cos(tx));
+                (x, z) = (x * Math.Cos(ty) + z * Math.Sin(ty), -x * Math.Sin(ty) + z * Math.Cos(ty));
+            }
             (x, z) = (-x, -z);
             var roll = m.Roll1 * Math.PI / 180;
             (x, y) = (x * Math.Cos(roll) - y * Math.Sin(roll), x * Math.Sin(roll) + y * Math.Cos(roll));
             (cx, cy) = (m.Cx1, m.Cy1);
+            f = m.FocalOf(1);
         }
         var theta = Math.Acos(Math.Clamp(z, -1, 1));
-        var r = m.F * theta;
+        var r = f * theta;
         var phi = Math.Atan2(y, x);
         return (cx + r * Math.Cos(phi), cy - r * Math.Sin(phi));
     }
@@ -302,8 +310,14 @@ public static class Fisheye360
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, LensModel> Calibrations = new();
 
-    /// <summary>The lens model of a file: the camera's own calibration from the file, or the default.</summary>
-    public static LensModel ModelOf(string path) => Calibrations.GetOrAdd(path, p => ReadCalibration(p) ?? LensModel.Default);
+    /// <summary>
+    /// The lens model of a file: the camera's own calibration from the file (or the default), with the lenses
+    /// meeting where they overlap once that was fitted for the camera (SeamFit.FitAsync).
+    /// </summary>
+    public static LensModel ModelOf(string path) => SeamFit.Known(CalibrationOf(path));
+
+    /// <summary>The camera's own calibration from the file, or the default.</summary>
+    public static LensModel CalibrationOf(string path) => Calibrations.GetOrAdd(path, p => ReadCalibration(p) ?? LensModel.Default);
 
     /// <summary>
     /// Insta360 writes each camera's lens calibration into the end of the file: "2_" then for each lens the radius,
@@ -345,10 +359,16 @@ public static class Fisheye360
 
 /// <summary>
 /// A dual fisheye camera: the lens centers in their frames (0..1), the scale (frame sides per radian from the center,
-/// equidistant fisheye) and how much the back lens is turned against the front one (degrees).
+/// equidistant fisheye) and how much the back lens is turned against the front one (degrees): around its axis
+/// (Roll1), and tilted (TiltX1 around the x axis, TiltY1 around the y axis, fitted on the footage, SeamFit). F1:
+/// the back lens's own scale when it differs (0: F).
 /// </summary>
-public sealed record LensModel(double Cx0, double Cy0, double Cx1, double Cy1, double F, double Roll1)
+public sealed record LensModel(double Cx0, double Cy0, double Cx1, double Cy1, double F, double Roll1,
+    double TiltX1 = 0, double TiltY1 = 0, double F1 = 0)
 {
+    /// <summary>The scale of a lens.</summary>
+    public double FocalOf(int lens) => lens == 1 && F1 > 0 ? F1 : F;
+
     /// <summary>Insta360 X4 without its calibration: measured where the lenses overlap (190 degrees each).</summary>
     public static readonly LensModel Default = new(0.5, 0.5, 0.5, 0.5, 0.30126, 0);
 }

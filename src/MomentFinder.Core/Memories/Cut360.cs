@@ -26,11 +26,14 @@ public static class Cut360
     public sealed record Source(string Path, bool Lenses, int FrameWidth, int FrameHeight, bool FullRange, bool HasAudio,
         LensModel? Model = null, Insta360Motion? Motion = null);
 
-    /// <summary>The original (path of an .insv on this computer) as a source; null when it cannot be read.</summary>
+    /// <summary>
+    /// The original (path of an .insv on this computer) as a source, its lenses meeting on the seam (SeamFit); null
+    /// when it cannot be read.
+    /// </summary>
     public static async Task<Source?> OriginalAsync(string path, CancellationToken ct)
     {
         if (await FFmpeg.ProbeStreamsAsync(path, ct) is not { Width: > 0 } info) return null;
-        return new Source(path, true, info.Width, info.Height, info.FullRange, info.HasAudio, Fisheye360.ModelOf(path), Fisheye360.MotionOf(path));
+        return new Source(path, true, info.Width, info.Height, info.FullRange, info.HasAudio, await SeamFit.FitAsync(path, ct), Fisheye360.MotionOf(path));
     }
 
     /// <summary>The playing copy (leveled already) as a source.</summary>

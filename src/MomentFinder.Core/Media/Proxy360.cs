@@ -112,7 +112,7 @@ public static class Proxy360
             {
                 try
                 {
-                    var model = Fisheye360.ModelOf(item.FullPath);
+                    var model = await SeamFit.FitAsync(item.FullPath, cts.Token);
                     var motion = Fisheye360.MotionOf(item.FullPath);
                     var seconds = (item.DurationMs ?? 0) / 1000.0;
                     var fps = await FFmpeg.FrameRateAsync(item.FullPath, cts.Token);

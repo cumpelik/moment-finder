@@ -286,6 +286,13 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
 
     public void Start() => Show();
 
+    /// <summary>The lenses of a 360 video meeting on the seam, once fitted for its camera (SeamFit: a few seconds the first time).</summary>
+    private async Task FitSeamAsync(string path, int version)
+    {
+        var model = await Media.SeamFit.FitAsync(path, CancellationToken.None);
+        if (version == _loadVersion && Is360) View.Model = model;
+    }
+
     private void Show()
     {
         var version = ++_loadVersion;
@@ -299,7 +306,11 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         Is360 = Media.Fisheye360.IsDualFisheye(item.FullPath);
         Rotation = Is360 ? 0 : item.Rotation;
         Preparing360 = false;
-        if (Is360) View.Model = Media.Fisheye360.ModelOf(item.FullPath);
+        if (Is360)
+        {
+            View.Model = Media.Fisheye360.ModelOf(item.FullPath);
+            _ = FitSeamAsync(item.FullPath, version);
+        }
         Title = item.FileName;
         Detail = $"{item.Taken:d. M. yyyy H:mm}" + (item.Camera is { } c ? $"  ·  {c}" : "");
         PositionText = PositionLabel();
