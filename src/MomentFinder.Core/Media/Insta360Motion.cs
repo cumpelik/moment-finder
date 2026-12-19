@@ -167,6 +167,62 @@ public sealed class Insta360Motion
         }
     }
 
+    /// <summary>
+    /// The motion samples as they are: their time in the video (seconds from its first frame), the acceleration (in
+    /// g, scaled so its median is 1: at rest and on average it shows gravity) and the turning (degrees a second), in
+    /// the frame of Load. Null: the file has none.
+    /// </summary>
+    public static (double[] Seconds, Vector3[] Accel, Vector3[] Gyro)? Samples(string path)
+    {
+        try
+        {
+            using var f = File.OpenRead(path);
+            var records = Records(f);
+            if (!records.TryGetValue(3, out var gyro) || gyro.Size < 20 * 100 || gyro.Size % 20 != 0) return null;
+            var data = new byte[gyro.Size];
+            f.Seek(gyro.Offset, SeekOrigin.Begin);
+            f.ReadExactly(data);
+            var n = data.Length / 20;
+            long T(int i) => (long)BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(i * 20));
+            double V(int i, int c) => BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(i * 20 + 8 + c * 2)) - 32768.0;
+            var unit = (T(n - 1) - T(0)) / (double)(n - 1) > 100 ? 1e-6 : 1e-3;
+            var first = T(0);
+            var gyroDps = 0.0;
+            if (records.TryGetValue(1, out var meta) && meta.Size < 1 << 20)
+            {
+                var m = new byte[meta.Size];
+                f.Seek(meta.Offset, SeekOrigin.Begin);
+                f.ReadExactly(m);
+                foreach (var (field, value, bytes) in Protobuf(m))
+                {
+                    if (field == 24 && value > 0) first = value;
+                    if (field == 65 && bytes != null)
+                        foreach (var (inner, range, _) in Protobuf(bytes))
+                            if (inner == 2 && range is > 100 and < 10000) gyroDps = range;
+                }
+            }
+            if (gyroDps <= 0) gyroDps = 2000;
+            var seconds = new double[n];
+            var accel = new Vector3[n];
+            var turn = new Vector3[n];
+            for (var i = 0; i < n; i++)
+            {
+                seconds[i] = (T(i) - first) * unit;
+                accel[i] = new Vector3((float)-V(i, 0), (float)V(i, 2), (float)V(i, 1));
+                turn[i] = new Vector3((float)-V(i, 3), (float)V(i, 5), (float)V(i, 4)) * (float)(gyroDps / 32768);
+            }
+            // The accelerometer's scale differs between cameras: gravity is what it shows most of the time.
+            var g = accel.Select(a => a.Length()).Order().ElementAt(n / 2);
+            if (g > 0)
+                for (var i = 0; i < n; i++) accel[i] /= g;
+            return (seconds, accel, turn);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>How fast the accelerometer corrects the tilt, and how smoothly the view follows the camera's heading.</summary>
     private const float TiltSeconds = 15;
     private const double HeadingSeconds = 0.8;

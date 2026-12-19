@@ -51,6 +51,11 @@ public sealed record MemoriesOptions
     /// <summary>The shortest a scene of a video plays: a shorter moment gets some of the video around it.</summary>
     public int MinMomentSeconds { get; init; } = 6;
     /// <summary>
+    /// In 360 videos, how much the one holding the camera (on a stick: big in the picture all the time) is followed
+    /// against the others: 0 never, 100 as much as anybody.
+    /// </summary>
+    public int HolderShare { get; init; } = 80;
+    /// <summary>
     /// 360 videos that are not ready (only in the cloud, without a playing copy) are taken too: a video made of them
     /// downloads them first. Off: only those that are ready.
     /// </summary>
@@ -75,6 +80,8 @@ public sealed record Shot(MediaItem Item, int StartMs, int EndMs, double Worth, 
     public bool Is360 => IsVideo && Media.Fisheye360.IsDualFisheye(Item.RelPath);
     public long? Track { get; init; }
     public IReadOnlyList<long> PersonIds { get; init; } = [];
+    /// <summary>A jump in a 360 video (its motion sensors): how long it flies; 0 otherwise.</summary>
+    public int AirMs { get; init; }
 }
 
 /// <summary>

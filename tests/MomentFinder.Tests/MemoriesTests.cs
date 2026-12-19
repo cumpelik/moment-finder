@@ -289,6 +289,48 @@ public class MemoriesTests
     }
 
     [Fact]
+    public void TheOneWithTheCameraIsFollowedAsMuchAsAsked()
+    {
+        static InterestingMoments.Run360 Run(long track, int from, int to, double height) =>
+            new(1, track, 0, from, to, (to - from) / 1000.0 * 0.5, [], height);
+        InterestingMoments.Run360[] runs = [Run(1, 0, 60_000, 0.45), Run(2, 0, 20_000, 0.1)];
+        // Never: only the other one, and nothing after they are gone.
+        var never = MemoriesBuilder.Follow(runs, 6000, 12000, holderShare: 0);
+        Assert.All(never, s => Assert.Equal(2, s.Run.Track));
+        Assert.True(never[^1].End <= 26_000);
+        // As much as anybody: the camera holder takes turns with the other one.
+        var always = MemoriesBuilder.Follow(runs, 6000, 12000, holderShare: 100);
+        Assert.Contains(always, s => s.Run.Track == 1 && s.Start < 20_000);
+        Assert.True(MemoriesBuilder.Run360Worth(runs[0], 100) > MemoriesBuilder.Run360Worth(runs[0], 30));
+    }
+
+    [Fact]
+    public void AJumpIsFeltByTheCamerasSensors()
+    {
+        // A second a thousand samples: riding (weight about 1, shaking), 0.5 s in the air at 5 s, a turn's light
+        // moment of 0.2 s at 8 s (not a jump), standing still from 10 s.
+        var seconds = new double[12_000];
+        var accel = new System.Numerics.Vector3[seconds.Length];
+        var random = new Random(3);
+        for (var i = 0; i < seconds.Length; i++)
+        {
+            var t = seconds[i] = i / 1000.0;
+            var g = t is >= 5 and < 5.5 ? 0.05 : t is >= 8 and < 8.2 ? 0.2 : t >= 10 ? 1 : 1 + 0.5 * Math.Sin(2 * Math.PI * 7 * t) + (random.NextDouble() - 0.5) * 0.1;
+            accel[i] = new System.Numerics.Vector3(0, 0, (float)g);
+        }
+        var ride = Ride360.Find(seconds, accel);
+        var jump = Assert.Single(ride.Jumps);
+        Assert.InRange(jump.TakeOffMs, 4980, 5030);
+        Assert.InRange(jump.AirMs, 450, 520);
+        // Riding shakes, standing does not: the hardest part is the ride.
+        Assert.True(ride.ShakingIn(1000, 4000) > 0.2);
+        Assert.True(ride.ShakingIn(10_000, 12_000) < 0.05);
+        Assert.True(ride.Factor(1000, 4000) > ride.Factor(10_000, 12_000));
+        Assert.InRange(ride.Hardest(3000, 12_000), 0, 7000);
+        Assert.True(MemoriesBuilder.JumpWorth(jump) > 0.8);
+    }
+
+    [Fact]
     public void ScenesAreNotAllOfOneLength()
     {
         var lengths = Enumerable.Range(1, 40).Select(id => MemoriesBuilder.Varied(id, 5000, 6000, 12000)).ToList();

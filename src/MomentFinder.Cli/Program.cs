@@ -56,7 +56,7 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
           bucket export <name> <folder> [--no-numbers]
           memories [--person <name>]... [--together] [--source <id>] [--folder <folder>] [--years <from>-<to>]
                    [--photos | --videos] [--newest | --shuffle] [--per-year <min> | --total <min>]
-                   [--photo-seconds <n>] [--min-moment-seconds <n>] [--moment-seconds <n>] [--prepare-360] [--movie <file.mp4> [--music <folder>]]
+                   [--photo-seconds <n>] [--min-moment-seconds <n>] [--moment-seconds <n>] [--holder <0-100>] [--prepare-360] [--movie <file.mp4> [--music <folder>]]
                                            what Memories plays: the photos and video moments of people, a place and years;
                                            with --movie they are made into a video file (music from the folder under it)
         """);
@@ -578,6 +578,7 @@ async Task<int> MemoriesCommand(string[] a)
                 case "--photo-seconds": o = o with { PhotoSeconds = Number() }; break;
                 case "--moment-seconds": o = o with { MomentSeconds = Number() }; break;
                 case "--min-moment-seconds": o = o with { MinMomentSeconds = Number() }; break;
+                case "--holder": o = o with { HolderShare = Number() }; break;
                 case "--movie": movie = Path.GetFullPath(Value()); break;
                 case "--music": music = Path.GetFullPath(Value()); break;
                 case "--prepare-360": o = o with { Prepare360 = true }; break;
@@ -598,7 +599,8 @@ async Task<int> MemoriesCommand(string[] a)
             ? $"{shot.Item.Taken:yyyy-MM-dd HH:mm}  {shot.Worth:0.00}  {shot.Item.RelPath}  {TimeSpan.FromMilliseconds(shot.StartMs):mm\\:ss} to {TimeSpan.FromMilliseconds(shot.EndMs):mm\\:ss}" +
               (shot.Is360 ? "  360, following " + (shot.PersonIds.Count > 0
                   ? string.Join(", ", shot.PersonIds.Select(id => host.People.ListPersons(true).FirstOrDefault(p => p.Id == id)?.Name))
-                  : shot.Track != null ? "somebody without a name" : "the way ahead") : "")
+                  : shot.Track != null ? "somebody without a name" : "the way ahead") : "") +
+              (shot.AirMs > 0 ? $", a jump ({shot.AirMs / 1000.0:0.0} s in the air)" : "")
             : $"{shot.Item.Taken:yyyy-MM-dd HH:mm}  {shot.Worth:0.00}  {shot.Item.RelPath}");
     Console.WriteLine($"{plan.Shots.Count(s => !s.IsVideo)} photos and {plan.Shots.Count(s => s.IsVideo)} video moments, {TimeSpan.FromMilliseconds(plan.TotalMs):h\\:mm\\:ss}" +
         (plan.LeftOut360 > 0 ? $" ({plan.LeftOut360} in 360 left out)" : "") +

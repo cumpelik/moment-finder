@@ -86,7 +86,8 @@ video made of the same shots take them at once.
 Music from the folder chosen on the page plays under the show too (a switch on the page and in the show's
 bar, the key M): the pieces in a new order each time. A slider (Voices to Music, on the page and in the bar)
 sets the music against the videos' own sound, for the show and for the videos made: by default the music is
-in front and the voices quieter. A scene of a video lasts between two lengths set on the page (6 to 12 s at
+in front and the voices quieter. The shots change on the beat of the music here too, as in a video made
+(below): each one stays a little longer or shorter so the next comes on a beat. A scene of a video lasts between two lengths set on the page (6 to 12 s at
 first): a shorter moment gets some of the video around it. Next always answers at once: when the next shot
 is still coming from the cloud the bar says so, and Next again goes further.
 
@@ -96,12 +97,20 @@ jerky. Through a 360 video the view goes from one person to another the way a ca
 each scene follows the one most worth it from there on, somebody already followed counts less (the more so
 right after their own scene), and a scene ends early when somebody more worth it comes. So while several people
 ski together the scenes take turns among them instead of staying on the one holding the camera; the best of
-them are taken, and the same seconds of a video are not shown twice. With nobody chosen, people
+them are taken, and the same seconds of a video are not shown twice. A slider on the page (In 360 videos
+follow: only the others, also the one with the camera) says how much the one holding the camera on a stick is
+followed; all the way to the left never. They are told by being tall in the picture all the time, and their
+other tracks by being where they are or looking like them (the same clothes, the same face). With nobody chosen, people
 without a name are followed too when they are seen for at least five seconds (one of the group, not a skier
 passing by), after the named ones. A 360 video the people analysis has not looked at yet gives a view ahead,
-and the page says how many those are. The view is made from the
+and the page says how many those are. The camera's motion sensors tell about the ride too (a folder of a trip,
+the original on this computer): a jump (the camera felt almost no weight for at least 0.3 s; the light moment
+between two short turns is shorter) is a scene of its own, marked with a skier on its tile, and the scenes of a
+hard ride (the snow shakes the camera) count a little more than standing about; a view ahead goes where the
+ride is hardest. The view is made from the
 original's two lenses at their full size (sharp when zoomed in, leveled by the camera's motion sensors at the
-moment each picture was taken, so a video at 25 pictures a second is as steady as one at 30), or
+moment each picture was taken, so a video at 25 pictures a second is as steady as one at 30; the two lenses
+brought to one brightness and colour where they meet, so the seam is not a line across the snow), or
 from the playing copy when the original is not on this computer. A 360 video that is only in the cloud is
 taken when "Prepare the others too" is chosen: a video made of it downloads it first (gigabytes each).
 Making a view takes a while (the original is two 4K videos): about three to six times its length on a

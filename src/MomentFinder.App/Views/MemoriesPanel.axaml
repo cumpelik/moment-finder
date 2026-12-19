@@ -140,13 +140,13 @@
                 </StackPanel>
 
                 <TextBlock Grid.Row="5" Classes="label" Text="Pace" />
-                <StackPanel Grid.Row="5" Grid.Column="1" Classes="choices">
-                    <StackPanel Orientation="Horizontal" Spacing="8" IsEnabled="{Binding HasPhotos}">
+                <WrapPanel Grid.Row="5" Grid.Column="1" Margin="0,3">
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,18,4" IsEnabled="{Binding HasPhotos}">
                         <TextBlock Text="A photo stays" />
                         <NumericUpDown Value="{Binding PhotoSeconds}" Minimum="1" Maximum="60" />
                         <TextBlock Text="s" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8" IsEnabled="{Binding HasVideos}">
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,18,4" IsEnabled="{Binding HasVideos}">
                         <TextBlock Text="A scene of a video lasts from" />
                         <NumericUpDown Value="{Binding MinMomentSeconds}" Minimum="1" Maximum="300"
                                        ToolTip.Tip="A shorter moment gets some of the video around it, so the scenes do not change too quickly" />
@@ -155,7 +155,14 @@
                                        ToolTip.Tip="A longer moment plays its middle; a long ride in a 360 video gives several scenes" />
                         <TextBlock Text="s" />
                     </StackPanel>
-                </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,18,4" IsEnabled="{Binding HasVideos}"
+                                ToolTip.Tip="In 360 videos: how often the view follows the one holding the camera on a stick (big in the picture all the time) instead of the others. All the way to the left: never.">
+                        <TextBlock Text="In 360 videos follow" VerticalAlignment="Center" />
+                        <TextBlock Text="only the others" Classes="muted" VerticalAlignment="Center" />
+                        <Slider Minimum="0" Maximum="100" Value="{Binding HolderShare}" Width="140" VerticalAlignment="Center" />
+                        <TextBlock Text="also the one with the camera" Classes="muted" VerticalAlignment="Center" />
+                    </StackPanel>
+                </WrapPanel>
 
                 <!-- The music under the show and under the videos made: a folder set once -->
                 <TextBlock Grid.Row="6" Classes="label" Text="Music" />
@@ -283,6 +290,8 @@
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3">
                                         <mi:MaterialIcon Kind="Rotate360" Width="13" Height="13" IsVisible="{Binding Is360}"
                                                          ToolTip.Tip="A view of a 360 video that follows the person: made when it is played or a video is made" />
+                                        <mi:MaterialIcon Kind="Ski" Width="13" Height="13" IsVisible="{Binding IsJump}"
+                                                         ToolTip.Tip="{Binding JumpText}" />
                                         <mi:MaterialIcon Kind="Play" Width="12" Height="12" IsVisible="{Binding IsVideo}" />
                                         <TextBlock Classes="muted small" Text="{Binding Length}" />
                                     </StackPanel>

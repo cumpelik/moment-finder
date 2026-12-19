@@ -34,6 +34,9 @@ public sealed class ShotTile(Shot shot)
     public bool IsVideo => Shot.IsVideo;
     /// <summary>A view of a 360 video that follows somebody: made when it is played or a video is made of it.</summary>
     public bool Is360 => Shot.Is360;
+    /// <summary>A jump the camera's motion sensors felt.</summary>
+    public bool IsJump => Shot.AirMs > 0;
+    public string JumpText => $"A jump: {Shot.AirMs / 1000.0:0.0} s in the air";
     public string When => Shot.Item.Taken.ToString("d. M. yyyy");
     /// <summary>How long it plays; a video also says how long it is, so a cut of a long video does not look like all of it.</summary>
     public string Length => Shot.IsVideo && Shot.Item.DurationMs is { } whole && whole > Shot.LengthMs + 500
@@ -258,6 +261,11 @@ public sealed partial class MemoriesViewModel : ObservableObject
         Changed();
     }
 
+    /// <summary>In 360 videos the one holding the camera against the others (MemoriesOptions.HolderShare), the slider.</summary>
+    [ObservableProperty] private int _holderShare = 80;
+
+    partial void OnHolderShareChanged(int value) => Changed();
+
     partial void OnMinMomentSecondsChanged(int value)
     {
         if (!_setting && MomentSeconds < value) MomentSeconds = value;
@@ -296,6 +304,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         MomentSeconds = Math.Max(3, MomentSeconds),
         MinMomentSeconds = Math.Clamp(MinMomentSeconds, 1, Math.Max(3, MomentSeconds)),
         Prepare360 = Prepare360,
+        HolderShare = Math.Clamp(HolderShare, 0, 100),
     };
 
     /// <summary>A choice changed: remembered, and the proposal follows in a moment.</summary>
@@ -553,6 +562,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         MomentSeconds = o.MomentSeconds;
         MinMomentSeconds = o.MinMomentSeconds;
         Prepare360 = o.Prepare360;
+        HolderShare = o.HolderShare;
         _savedPlace = (o.SourceId, o.Folder ?? "");
         _savedYears = (o.FromYear, o.ToYear);
         _setting = false;

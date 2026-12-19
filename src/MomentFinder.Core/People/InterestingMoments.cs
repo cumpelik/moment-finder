@@ -42,6 +42,17 @@ public static class InterestingMoments
     /// </summary>
     public const double BigHeight360 = 0.035, FullHeight360 = 0.2;
 
+    /// <summary>
+    /// The one holding the camera on a stick is at least this tall (part of the sphere's height) on average; where
+    /// they are (HolderApart, a part of the turn around) a track this tall is them too.
+    /// </summary>
+    public const double HolderHeight = 0.3, NearHolderHeight = 0.18, HolderApart = 25 / 360.0;
+    /// <summary>
+    /// Two tracks of one video look this much alike: the same person (measured on two ski rides: the other tracks of
+    /// the one with the camera 0.63 to 0.98, the others at most 0.55).
+    /// </summary>
+    private const double SameLook = 0.6;
+
     /// <summary>Somebody without a name is followed in a 360 video when seen at least this long (one of the group, not a passer-by).</summary>
     public const int UnnamedMs = 5000;
 
@@ -51,6 +62,8 @@ public static class InterestingMoments
         public long Track { get; init; }
         public long TimeMs { get; init; }
         public double H { get; init; }
+        /// <summary>Where the box's middle is across the picture (0..1; of a 360 video its direction around).</summary>
+        public double Cx { get; init; }
         public long PersonId { get; init; }
         public long DurationMs { get; init; }
         public string? QuickHash { get; init; }
@@ -91,7 +104,9 @@ public static class InterestingMoments
     /// turns and zooms to them), and the other named people seen at the same time (With).
     /// </summary>
     /// <param name="Height">How tall the person is on average (part of the sphere's height): the one holding the camera is very tall.</param>
-    public sealed record Run360(long MediaId, long Track, long PersonId, int StartMs, int EndMs, double Score, IReadOnlyList<long> With, double Height)
+    /// <param name="Holder">The one holding the camera (on a stick): very tall, or tall where the tallest one is all the time.</param>
+    public sealed record Run360(long MediaId, long Track, long PersonId, int StartMs, int EndMs, double Score, IReadOnlyList<long> With, double Height,
+        bool Holder = false)
     {
         public int LengthMs => EndMs - StartMs;
     }
@@ -112,6 +127,18 @@ public static class InterestingMoments
             var interval = PeopleAnalyzer.FrameIntervalMs(video.First().DurationMs);
             var runs = new List<(long Track, Moment Run)>();
             var heights = new Dictionary<(long, int), double>();
+            var places = new Dictionary<(long, int), double>();
+            // The one holding the camera: the track that is the tallest the longest, where it is (a direction around:
+            // the stick holds the camera to them, so they stay about there); the analysis may follow them on two
+            // tracks (when it lost them for a moment), each tall.
+            var tallest = video.GroupBy(r => r.Track).MaxBy(t => t.Sum(r => Math.Min(r.H, 0.6)))!;
+            var holderAt = Around(tallest.Select(r => r.Cx));
+            var holderTall = tallest.Average(r => r.H) >= HolderHeight;
+            // Their other tracks look like them (the same clothes, the same face), wherever they are.
+            var looks = holderTall ? Looks(db, video.Key) : [];
+            var holderLooks = looks.Where(l => l.Key.Track == tallest.Key).ToDictionary(l => l.Key.Kind, l => l.Value);
+            bool LooksLikeHolder(long track) => looks.Any(l => l.Key.Track == track && holderLooks.TryGetValue(l.Key.Kind, out var h) &&
+                                                               System.Numerics.Tensors.TensorPrimitives.Dot<float>(l.Value, h) >= SameLook);
             foreach (var track in video.GroupBy(r => r.Track))
             {
                 var path = track.Select(r => (TimeMs: (int)r.TimeMs, r.H)).ToList();
@@ -120,6 +147,7 @@ public static class InterestingMoments
                     if (track.First().PersonId == 0 && run.EndMs - run.StartMs < UnnamedMs) continue;
                     runs.Add((track.Key, run));
                     heights[(track.Key, run.StartMs)] = path.Where(p => p.TimeMs >= run.StartMs && p.TimeMs <= run.EndMs).Select(p => p.H).DefaultIfEmpty(0).Average();
+                    places[(track.Key, run.StartMs)] = Around(track.Where(r => r.TimeMs >= run.StartMs && r.TimeMs <= run.EndMs).Select(r => r.Cx));
                 }
             }
             var kept = new List<(long Track, Moment Run)>();
@@ -132,12 +160,47 @@ public static class InterestingMoments
                 if (personIds != null && !personIds.Contains(person)) continue;
                 var with = kept.Where(k => k.Run.PersonIds[0] != person && k.Run.PersonIds[0] != 0 && Overlap(k.Run, run) > 0.5 * Length(run))
                     .Select(k => k.Run.PersonIds[0]).Distinct().ToList();
-                result.Add(new Run360(video.Key, track, person, run.StartMs, run.EndMs, run.Score, with, heights[(track, run.StartMs)]));
+                var height = heights[(track, run.StartMs)];
+                var holder = height >= HolderHeight || track == tallest.Key && holderTall ||
+                             holderTall && height >= NearHolderHeight && (Apart(places[(track, run.StartMs)], holderAt) <= HolderApart || LooksLikeHolder(track));
+                result.Add(new Run360(video.Key, track, person, run.StartMs, run.EndMs, run.Score, with, height, holder));
             }
         }
         return result;
 
         static int Length(Moment m) => m.EndMs - m.StartMs;
+        // How each track of a video looks: the average of its faces, of its figures (normalized).
+        static Dictionary<(long Track, int Kind), float[]> Looks(Database db, long mediaId)
+        {
+            using var c = db.Open();
+            var sums = new Dictionary<(long, int), float[]>();
+            foreach (var (track, kind, blob) in c.Query<(long, int, byte[])>(
+                         "SELECT track, kind, embedding FROM detection WHERE media_id=@mediaId AND track IS NOT NULL AND embedding IS NOT NULL", new { mediaId }))
+            {
+                if (blob.Length < 16) continue;
+                var e = PeopleRepository.FromBlob(blob);
+                if (!sums.TryGetValue((track, kind), out var sum)) sums[(track, kind)] = sum = new float[e.Length];
+                if (sum.Length == e.Length) System.Numerics.Tensors.TensorPrimitives.Add(sum, e, sum);
+            }
+            foreach (var v in sums.Values)
+            {
+                var norm = System.Numerics.Tensors.TensorPrimitives.Norm<float>(v);
+                if (norm > 0) System.Numerics.Tensors.TensorPrimitives.Divide(v, norm, v);
+            }
+            return sums;
+        }
+        // The middle of directions around (0..1, across 1 to 0 too), and how far apart two are (a part of the turn).
+        static double Around(IEnumerable<double> places)
+        {
+            double sin = 0, cos = 0;
+            foreach (var p in places)
+            {
+                sin += Math.Sin(p * 2 * Math.PI);
+                cos += Math.Cos(p * 2 * Math.PI);
+            }
+            return (Math.Atan2(sin, cos) / (2 * Math.PI) + 1) % 1;
+        }
+        static double Apart(double a, double b) => Math.Min(Math.Abs(a - b), 1 - Math.Abs(a - b));
         static int Overlap(Moment a, Moment b) => Math.Max(0, Math.Min(a.EndMs, b.EndMs) - Math.Max(a.StartMs, b.StartMs));
     }
 
@@ -155,7 +218,7 @@ public static class InterestingMoments
         {
             // The path of every track that has a name (a person the user named and did not hide).
             rows = c.Query<Row>($"""
-                SELECT tb.media_id AS MediaId, tb.track AS Track, tb.time_ms AS TimeMs, tb.h AS H,
+                SELECT tb.media_id AS MediaId, tb.track AS Track, tb.time_ms AS TimeMs, tb.h AS H, tb.x + tb.w / 2 AS Cx,
                        nt.person_id AS PersonId, COALESCE(m.duration_ms, 0) AS DurationMs,
                        m.quick_hash AS QuickHash, m.size AS Size, s.kind='local' AS Local, m.rel_path AS RelPath
                 FROM track_box tb
