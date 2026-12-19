@@ -77,6 +77,7 @@ public static class Cut360
             "-i", "-", .. source.HasAudio ? new[] { "-ss", start, "-t", length, "-i", source.Path, "-map", "0:v", "-map", "1:a:0" } : ["-map", "0:v"],
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+            "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709",
             "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-t", seconds.ToString("0.###", CultureInfo.InvariantCulture), "-movflags", "+faststart", tmp,
         ]);
         // The times of the pictures, from showinfo's lines; the rest of what the decoder says is kept for errors.

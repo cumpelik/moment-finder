@@ -354,6 +354,9 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
     [
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-maxrate", "12M", "-bufsize", "24M", "-profile:v", "high", "-level", "4.1", "-bf", "0", "-g", "60",
         "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+        // The colours told to x264 itself as well: ffmpeg 8 takes them from the pictures, and after the filters
+        // those say nothing, so the options above alone leave the file without them
+        "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709",
         "-c:a", "pcm_s16le", "-video_track_timescale", "30000", "-f", "mov",
     ];
 
