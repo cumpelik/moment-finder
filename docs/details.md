@@ -100,7 +100,8 @@ ski together the scenes take turns among them instead of staying on the one hold
 them are taken, and the same seconds of a video are not shown twice. A slider on the page (In 360 videos
 follow: only the others, also the one with the camera) says how much the one holding the camera on a stick is
 followed; all the way to the left never. They are told by being tall in the picture all the time, and their
-other tracks by being where they are or looking like them (the same clothes, the same face). With nobody chosen, people
+other tracks by being where they are, looking like them (the same clothes, the same face) or reaching right
+under the camera (their legs and skis). With nobody chosen, people
 without a name are followed too when they are seen for at least five seconds (one of the group, not a skier
 passing by), after the named ones. A 360 video the people analysis has not looked at yet gives a view ahead,
 and the page says how many those are. The camera's motion sensors tell about the ride too (a folder of a trip,

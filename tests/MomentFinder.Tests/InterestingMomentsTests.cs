@@ -92,4 +92,35 @@ public class InterestingMomentsTests
         var found = Assert.Single(InterestingMoments.Find(lib.Db));
         Assert.Equal(local.Id, lib.Repo.Query(new MediaFilter { Ids = [found.MediaId] }).Single().SourceId);
     }
+
+    [Fact]
+    public void WhoIsRightUnderThe360CameraHoldsIt()
+    {
+        using var lib = new TestLibrary();
+        var source = lib.AddSource();
+        var people = new PeopleRepository(lib.Db);
+        long media;
+        using (var c = lib.Db.Open())
+        {
+            media = c.ExecuteScalar<long>("""
+                INSERT INTO media(source_id, rel_path, kind, size, mtime, taken_at, duration_ms) VALUES(@id, 'VID_20260101_100000_00_001.insv', 2, 1, 1, 1, 20000) RETURNING id
+                """, new { id = source.Id });
+            void Track(long track, string name, double x, double y, double h)
+            {
+                c.Execute("INSERT INTO detection(media_id, time_ms, kind, x, y, w, h, score, quality, track, embedding, person_id) VALUES(@media, 0, 1, @x, @y, 0.05, @h, 1, 1, @track, x'00', @person)",
+                    new { media, track, x, y, h, person = people.CreatePerson(name).Id });
+                for (var t = 0; t <= 20_000; t += 1000)
+                    c.Execute("INSERT INTO track_box(media_id, track, time_ms, x, y, w, h) VALUES(@media, @track, @t, @x, @y, 0.05, @h)", new { media, track, t, x, y, h });
+            }
+            // The one with the camera, big; their legs and skis on another track, not tall and elsewhere around, but
+            // down to where the analysis looks (60 degrees below the horizon); a friend a few metres away.
+            Track(1, "Holder", 0.2, 0.38, 0.45);
+            Track(2, "Legs", 0.7, 0.68, 0.15);
+            Track(3, "Friend", 0.6, 0.5, 0.15);
+        }
+        var runs = InterestingMoments.Runs360(lib.Db, null, [media]);
+        Assert.True(runs.Single(r => r.Track == 1).Holder);
+        Assert.True(runs.Single(r => r.Track == 2).Holder);
+        Assert.False(runs.Single(r => r.Track == 3).Holder);
+    }
 }

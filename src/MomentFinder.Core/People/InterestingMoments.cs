@@ -48,6 +48,13 @@ public static class InterestingMoments
     /// </summary>
     public const double HolderHeight = 0.3, NearHolderHeight = 0.18, HolderApart = 25 / 360.0;
     /// <summary>
+    /// The people analysis of a 360 video looks down to 60 degrees below the horizon (0.83 of the map's height). Who
+    /// reaches about there all the time is right under the camera: the one holding it (their legs and skis, or all of
+    /// them when the stick is held in front), however tall or wherever around they are. Somebody standing a few
+    /// metres away reaches about 0.75 (measured on three ski rides).
+    /// </summary>
+    public const double HolderBottom = 0.79;
+    /// <summary>
     /// Two tracks of one video look this much alike: the same person (measured on two ski rides: the other tracks of
     /// the one with the camera 0.63 to 0.98, the others at most 0.55).
     /// </summary>
@@ -64,6 +71,8 @@ public static class InterestingMoments
         public double H { get; init; }
         /// <summary>Where the box's middle is across the picture (0..1; of a 360 video its direction around).</summary>
         public double Cx { get; init; }
+        /// <summary>How low the box reaches (0..1 of the picture's height; of a 360 video 0.5 is the horizon).</summary>
+        public double Bottom { get; init; }
         public long PersonId { get; init; }
         public long DurationMs { get; init; }
         public string? QuickHash { get; init; }
@@ -104,7 +113,10 @@ public static class InterestingMoments
     /// turns and zooms to them), and the other named people seen at the same time (With).
     /// </summary>
     /// <param name="Height">How tall the person is on average (part of the sphere's height): the one holding the camera is very tall.</param>
-    /// <param name="Holder">The one holding the camera (on a stick): very tall, or tall where the tallest one is all the time.</param>
+    /// <param name="Holder">
+    /// The one holding the camera (on a stick): very tall, right under the camera, or tall where the tallest one is
+    /// all the time or looking like them.
+    /// </param>
     public sealed record Run360(long MediaId, long Track, long PersonId, int StartMs, int EndMs, double Score, IReadOnlyList<long> With, double Height,
         bool Holder = false)
     {
@@ -128,6 +140,7 @@ public static class InterestingMoments
             var runs = new List<(long Track, Moment Run)>();
             var heights = new Dictionary<(long, int), double>();
             var places = new Dictionary<(long, int), double>();
+            var bottoms = new Dictionary<(long, int), double>();
             // The one holding the camera: the track that is the tallest the longest, where it is (a direction around:
             // the stick holds the camera to them, so they stay about there); the analysis may follow them on two
             // tracks (when it lost them for a moment), each tall.
@@ -148,6 +161,7 @@ public static class InterestingMoments
                     runs.Add((track.Key, run));
                     heights[(track.Key, run.StartMs)] = path.Where(p => p.TimeMs >= run.StartMs && p.TimeMs <= run.EndMs).Select(p => p.H).DefaultIfEmpty(0).Average();
                     places[(track.Key, run.StartMs)] = Around(track.Where(r => r.TimeMs >= run.StartMs && r.TimeMs <= run.EndMs).Select(r => r.Cx));
+                    bottoms[(track.Key, run.StartMs)] = track.Where(r => r.TimeMs >= run.StartMs && r.TimeMs <= run.EndMs).Select(r => r.Bottom).DefaultIfEmpty(0).Average();
                 }
             }
             var kept = new List<(long Track, Moment Run)>();
@@ -161,7 +175,7 @@ public static class InterestingMoments
                 var with = kept.Where(k => k.Run.PersonIds[0] != person && k.Run.PersonIds[0] != 0 && Overlap(k.Run, run) > 0.5 * Length(run))
                     .Select(k => k.Run.PersonIds[0]).Distinct().ToList();
                 var height = heights[(track, run.StartMs)];
-                var holder = height >= HolderHeight || track == tallest.Key && holderTall ||
+                var holder = height >= HolderHeight || track == tallest.Key && holderTall || bottoms[(track, run.StartMs)] >= HolderBottom ||
                              holderTall && height >= NearHolderHeight && (Apart(places[(track, run.StartMs)], holderAt) <= HolderApart || LooksLikeHolder(track));
                 result.Add(new Run360(video.Key, track, person, run.StartMs, run.EndMs, run.Score, with, height, holder));
             }
@@ -218,7 +232,7 @@ public static class InterestingMoments
         {
             // The path of every track that has a name (a person the user named and did not hide).
             rows = c.Query<Row>($"""
-                SELECT tb.media_id AS MediaId, tb.track AS Track, tb.time_ms AS TimeMs, tb.h AS H, tb.x + tb.w / 2 AS Cx,
+                SELECT tb.media_id AS MediaId, tb.track AS Track, tb.time_ms AS TimeMs, tb.h AS H, tb.x + tb.w / 2 AS Cx, tb.y + tb.h AS Bottom,
                        nt.person_id AS PersonId, COALESCE(m.duration_ms, 0) AS DurationMs,
                        m.quick_hash AS QuickHash, m.size AS Size, s.kind='local' AS Local, m.rel_path AS RelPath
                 FROM track_box tb
