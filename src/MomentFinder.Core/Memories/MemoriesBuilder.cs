@@ -66,6 +66,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         {
             SourceId = o.SourceId,
             Folder = o.SourceId == null ? null : o.Folder,
+            Folders = o.Folders,
             Kind = o.Show switch { MemoriesShow.Photos => MediaKind.Photo, MemoriesShow.Videos => MediaKind.Video, _ => null },
             From = o.FromYear is { } from ? Ms(from) : null,
             To = o.ToYear is { } to ? Ms(to + 1) : null,

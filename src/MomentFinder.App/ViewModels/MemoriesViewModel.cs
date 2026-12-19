@@ -16,9 +16,13 @@ public sealed record MemoriesPerson(long Id, string Name, long MediaCount)
     public override string ToString() => Name;
 }
 
-/// <summary>Where the memories are taken from: the whole library, a source or a folder in it.</summary>
+/// <summary>Where the memories are taken from: the whole library, a source, a folder in it, or several folders.</summary>
 public sealed record MemoriesPlace(string Name, long? SourceId, string Folder)
 {
+    /// <summary>Several folders chosen together on the left (with Ctrl or Shift): any of them.</summary>
+    public IReadOnlyList<FolderRef> Folders { get; init; } = [];
+    public bool IsSeveral => Folders.Count > 1;
+    public bool IsSame(IReadOnlyList<FolderRef> folders) => Folders.Count == folders.Count && Folders.All(folders.Contains);
     public override string ToString() => Name;
 }
 
@@ -170,7 +174,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         Places.Add(new MemoriesPlace("The whole library", null, ""));
         foreach (var s in _host.Repo.ListSources().Where(s => s.Enabled))
             Places.Add(new MemoriesPlace(s.Name, s.Id, ""));
-        Place = PlaceOf(chosen.SourceId, chosen.Folder);
+        Place = chosen.IsSeveral ? PlaceOf(chosen.Folders) : PlaceOf(chosen.SourceId, chosen.Folder);
         _setting = false;
     }
 
@@ -183,6 +187,26 @@ public sealed partial class MemoriesViewModel : ObservableObject
         Places.Insert(Places.IndexOf(source) + 1, place);
         return place;
     }
+
+    /// <summary>Several folders as one place in the list: "Photos / 2026-04-Gastein / 03, 04" when they are side by side.</summary>
+    private MemoriesPlace PlaceOf(IReadOnlyList<FolderRef> folders)
+    {
+        if (folders.Count == 1) return PlaceOf(folders[0].SourceId, folders[0].Folder);
+        if (Places.FirstOrDefault(p => p.IsSame(folders)) is { } known) return known;
+        var sources = Places.Where(p => p.SourceId != null && p.Folder.Length == 0 && !p.IsSeveral).ToDictionary(p => p.SourceId!.Value);
+        // Without their source in the list (removed, turned off): the whole library.
+        if (folders.Count == 0 || folders.Any(f => !sources.ContainsKey(f.SourceId))) return Places[0];
+        var parent = Parent(folders[0].Folder);
+        var name = folders.All(f => f.SourceId == folders[0].SourceId && f.Folder.Length > 0 && Parent(f.Folder) == parent)
+            ? string.Join(" / ", new[] { sources[folders[0].SourceId].Name, parent.Replace("/", " / ") }.Where(n => n.Length > 0)) + " / " +
+              string.Join(", ", folders.Select(f => f.Folder.Split('/')[^1]))
+            : string.Join(" + ", folders.Select(f => f.Folder.Length > 0 ? $"{sources[f.SourceId].Name} / {f.Folder.Replace("/", " / ")}" : sources[f.SourceId].Name));
+        var place = new MemoriesPlace(name, null, "") { Folders = folders };
+        Places.Insert(Places.IndexOf(sources[folders[0].SourceId]) + 1, place);
+        return place;
+    }
+
+    private static string Parent(string folder) => folder.Contains('/') ? folder[..folder.LastIndexOf('/')] : "";
 
     [ObservableProperty] private int _minYear = 1990;
     [ObservableProperty] private int _maxYear = DateTime.Now.Year;
@@ -291,8 +315,9 @@ public sealed partial class MemoriesViewModel : ObservableObject
     {
         PersonIds = Who.Select(p => p.Id).ToList(),
         Together = Together && Who.Count > 1,
-        SourceId = Place.SourceId,
-        Folder = Place.Folder.Length > 0 ? Place.Folder : null,
+        SourceId = Place.IsSeveral ? null : Place.SourceId,
+        Folder = !Place.IsSeveral && Place.Folder.Length > 0 ? Place.Folder : null,
+        Folders = Place.IsSeveral ? Place.Folders : [],
         FromYear = FromYear > MinYear ? FromYear : null,
         ToYear = ToYear < MaxYear ? ToYear : null,
         Show = Show,
@@ -447,11 +472,21 @@ public sealed partial class MemoriesViewModel : ObservableObject
     {
         if (_titleByHand || _setting && !_opening) return;
         _suggesting = true;
-        MovieTitle = Place is { Folder.Length: > 0 } folder ? folder.Folder.Split('/')[^1]
+        MovieTitle = Place is { IsSeveral: true } several ? TitleOf(several.Folders)
+            : Place is { Folder.Length: > 0 } folder ? folder.Folder.Split('/')[^1]
             : Who.Count > 0 ? Names(Who.Select(p => p.Name).ToList())
             : Place is { SourceId: not null } source ? source.Name
             : "";
         _suggesting = false;
+    }
+
+    /// <summary>Folders side by side: the one they are in (the trip of the days); otherwise their names.</summary>
+    private static string TitleOf(IReadOnlyList<FolderRef> folders)
+    {
+        var parent = Parent(folders[0].Folder);
+        return parent.Length > 0 && folders.All(f => f.SourceId == folders[0].SourceId && Parent(f.Folder) == parent)
+            ? parent.Split('/')[^1]
+            : Names(folders.Select(f => f.Folder.Split('/')[^1]).Where(n => n.Length > 0).ToList());
     }
 
     private static string Names(List<string> names) =>
@@ -564,24 +599,27 @@ public sealed partial class MemoriesViewModel : ObservableObject
         Prepare360 = o.Prepare360;
         HolderShare = o.HolderShare;
         _savedPlace = (o.SourceId, o.Folder ?? "");
+        _savedFolders = o.Folders;
         _savedYears = (o.FromYear, o.ToYear);
         _setting = false;
     }
 
     private (long? SourceId, string Folder)? _savedPlace;
+    private IReadOnlyList<FolderRef>? _savedFolders;
     private (int? From, int? To)? _savedYears;
 
     /// <summary>
     /// The page is shown: the people, places and years of the library as they are now, and the proposal for the
-    /// choices. With a person: the memories of that person; with a folder: of that folder (nobody chosen, a few
-    /// minutes of the best of it).
+    /// choices. With a person: the memories of that person; with a folder (or several): of that folder (nobody
+    /// chosen, a few minutes of the best of it).
     /// </summary>
-    public void Open(long? personId = null, long? sourceId = null, string? folder = null)
+    public void Open(long? personId = null, long? sourceId = null, string? folder = null, IReadOnlyList<FolderRef>? folders = null)
     {
         _setting = true;
         _opening = true;
+        if (folders is { Count: 1 }) (sourceId, folder, folders) = (folders[0].SourceId, folders[0].Folder, null);
         // Opened for somebody or a folder: the title is theirs again.
-        if (personId != null || sourceId != null) _titleByHand = false;
+        if (personId != null || sourceId != null || folders != null) _titleByHand = false;
         RefreshPeople();
         RefreshPlaces();
         _setting = true;
@@ -603,8 +641,9 @@ public sealed partial class MemoriesViewModel : ObservableObject
         ToYear = Math.Clamp(ToYear, FromYear, MaxYear);
         if (_savedPlace is { } place)
         {
-            Place = PlaceOf(place.SourceId, place.Folder);
+            Place = _savedFolders is { Count: > 1 } savedFolders ? PlaceOf(savedFolders) : PlaceOf(place.SourceId, place.Folder);
             _savedPlace = null;
+            _savedFolders = null;
         }
         if (personId is { } id && _host.People.ListPersons().FirstOrDefault(p => p.Id == id) is { } person)
         {
@@ -615,11 +654,11 @@ public sealed partial class MemoriesViewModel : ObservableObject
             Place = Places[0];
             (FromYear, ToYear) = (MinYear, MaxYear);
         }
-        if (sourceId is { } source)
+        if (sourceId != null || folders is { Count: > 1 })
         {
             Who.Clear();
             RefreshPeople();
-            Place = PlaceOf(source, folder ?? "");
+            Place = folders is { Count: > 1 } ? PlaceOf(folders) : PlaceOf(sourceId!.Value, folder ?? "");
             (FromYear, ToYear) = (MinYear, MaxYear);
             Length = MemoriesLength.InTotal;
             TotalMinutes = 3;

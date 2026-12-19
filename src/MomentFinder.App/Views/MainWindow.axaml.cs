@@ -698,21 +698,52 @@ public partial class MainWindow : Window
 
     private bool _selectingSidebar;
 
-    /// <summary>The left panel is two lists (the people's names scroll by themselves) with one selection between them.</summary>
+    /// <summary>
+    /// The left panel is two lists (the people's names scroll by themselves) with one selection between them; in the
+    /// upper one several folders can be chosen together.
+    /// </summary>
     private void ApplySidebarSelection()
     {
         if (_vm == null) return;
         var selected = _vm.SelectedSidebarItem;
         _selectingSidebar = true;
-        Sidebar.SelectedItem = selected != null && _vm.SidebarItems.Contains(selected) ? selected : null;
-        SidebarPeople.SelectedItem = selected is SidebarEntry entry && _vm.SidebarPeople.Contains(entry) ? entry : null;
-        _selectingSidebar = false;
+        try
+        {
+            Sidebar.SelectedItem = selected != null && _vm.SidebarItems.Contains(selected) ? selected : null;
+            if (_vm.IsSeveralFolders)
+                foreach (var folder in _vm.ScopeFolders)
+                    if (!ReferenceEquals(folder, selected) && _vm.SidebarItems.Contains(folder)) Sidebar.SelectedItems?.Add(folder);
+            SidebarPeople.SelectedItem = selected is SidebarEntry entry && _vm.SidebarPeople.Contains(entry) ? entry : null;
+        }
+        finally
+        {
+            _selectingSidebar = false;
+        }
     }
 
     private void OnSidebarSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_selectingSidebar || _vm == null || e.AddedItems.Count == 0) return;
-        _vm.SelectedSidebarItem = e.AddedItems[0];
+        if (_selectingSidebar || _vm == null) return;
+        if (sender != Sidebar)
+        {
+            if (e.AddedItems.Count > 0) _vm.SelectedSidebarItem = e.AddedItems[0];
+            return;
+        }
+        var chosen = Sidebar.SelectedItems?.OfType<SidebarEntry>().ToList() ?? [];
+        var added = e.AddedItems.OfType<object>().LastOrDefault();
+        var folders = chosen.Where(c => c.Kind == SidebarKind.Source).ToList();
+        // Folders chosen with Ctrl or Shift go together; anything else (or a title) is chosen alone.
+        if (folders.Count > 0 && (folders.Count == chosen.Count || added is SidebarEntry { Kind: SidebarKind.Source } or SidebarHeader or null))
+        {
+            var first = _vm.CurrentScope is { Kind: SidebarKind.Source } scope && folders.FirstOrDefault(scope.SamePlace) is { } still ? still
+                : added as SidebarEntry is { Kind: SidebarKind.Source } one ? one : folders[0];
+            _vm.ChooseFolders(first, folders);
+            // A title or another place clicked with Ctrl does not stay chosen among the folders.
+            if (folders.Count != Sidebar.SelectedItems?.Count) ApplySidebarSelection();
+        }
+        else if (added != null) _vm.SelectedSidebarItem = added;
+        // Nothing left chosen (Ctrl on the last one): it stays as it was. (While the list is made anew nothing is chosen.)
+        else if (chosen.Count == 0 && _vm.SelectedSidebarItem != null) ApplySidebarSelection();
     }
 
     /// <summary>The groups' tree takes the width it was dragged to, or none when it is off.</summary>
@@ -927,6 +958,15 @@ public partial class MainWindow : Window
         if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) _vm.Memories.MusicFolder = path;
     }
 
+    /// <summary>A folder among several chosen together: its menu offers the memories of all of them.</summary>
+    private void OnEntryMenuOpened(object? sender, RoutedEventArgs e)
+    {
+        // Once open: before, the menu has not taken its row's entry yet.
+        if (sender is not ContextMenu { DataContext: SidebarEntry entry } menu || _vm == null) return;
+        if (menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.Tag as string == "memories") is { } item)
+            item.Header = entry.Kind == SidebarKind.Source && _vm.ScopeFolders.Any(entry.SamePlace) ? "Memories of these folders" : entry.MemoriesText;
+    }
+
     /// <summary>The memories of a person or a folder (the one right clicked, or the one chosen on the left): the page opens for it.</summary>
     private void OnEntryMemories(object? sender, RoutedEventArgs e)
     {
@@ -934,6 +974,10 @@ public partial class MainWindow : Window
         {
             case { Kind: SidebarKind.Person } person:
                 _vm?.OpenMemories(personId: person.Id);
+                break;
+            // One of the folders chosen together: all of them.
+            case { Kind: SidebarKind.Source } folder when _vm?.ScopeFolders.Any(folder.SamePlace) == true:
+                _vm.OpenMemories(folders: _vm.ScopeFolderRefs());
                 break;
             case { Kind: SidebarKind.Source } folder:
                 _vm?.OpenMemories(sourceId: folder.Id, folder: folder.Folder);

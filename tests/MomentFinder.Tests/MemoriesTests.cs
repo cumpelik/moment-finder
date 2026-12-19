@@ -267,6 +267,21 @@ public class MemoriesTests
     }
 
     [Fact]
+    public void SeveralFoldersChosenTogetherAreOnePlace()
+    {
+        using var p = new People();
+        var first = p.Photo("trip/03/a.jpg", At(2026, 4, 3));
+        var second = p.Photo("trip/04/b.jpg", At(2026, 4, 4));
+        p.Photo("trip/Renders/made.jpg", At(2026, 4, 5));
+        p.Photo("trip/04x/c.jpg", At(2026, 4, 4));
+
+        var plan = p.Builder.Build(new MemoriesOptions { Folders = [new FolderRef(p.Source.Id, "trip/03"), new FolderRef(p.Source.Id, "trip/04")] });
+
+        // The two days only: not what was made of them next to them, nor a folder whose name only starts the same.
+        Assert.Equal([first, second], plan.Shots.Select(s => s.Item.Id));
+    }
+
+    [Fact]
     public void A360VideoGoesFromOnePersonToAnother()
     {
         static InterestingMoments.Run360 Run(long track, int from, int to, double height = 0.1) =>

@@ -51,6 +51,15 @@ public sealed record SidebarEntry(SidebarKind Kind, long Id, string Name, string
     /// <summary>The same place (the counts and states may differ): a source with the same folder, a bucket of the same id.</summary>
     public bool SamePlace(SidebarEntry? other) => other != null && other.Kind == Kind && other.Id == Id && other.Folder == Folder;
 
+    // ---- what the analysis still has to do in a folder (with its folders) ----
+    /// <summary>Photos and videos in it not gone through yet (people, the search, or only known from the cloud's list).</summary>
+    public long Left { get; init; }
+    public bool HasLeft => Left > 0;
+    /// <summary>All that waits is only known from the cloud's list: a cloud instead of the clock.</summary>
+    public bool LeftInCloud { get; init; }
+    public MaterialIconKind LeftIcon => LeftInCloud ? MaterialIconKind.CloudDownloadOutline : MaterialIconKind.ProgressClock;
+    public string LeftTip { get; init; } = "";
+
     /// <summary>A source in a cloud shows a cloud instead of a folder.</summary>
     public MaterialIconKind? IconOverride { get; init; }
 

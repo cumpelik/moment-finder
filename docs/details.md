@@ -17,6 +17,10 @@ What each part does, in detail. The short version is in the [README](../README.m
 Folders (and cloud folders) are the sources: incremental scan, EXIF and video metadata, thumbnails.
 Folders on this computer are watched: two minutes after the last change a folder is scanned again (and its
 backup follows); a disk connected later is scanned too.
+A folder on the left that is not gone through yet has a small clock (a cloud: only known from the cloud's
+list, not read yet), summed up over the folders in it; its tip says how many wait for the people and for the
+search. With Ctrl or Shift several folders are chosen together: their photos show together, and their own tab
+(Folders) plays their memories.
 
 ## Search by description
 
@@ -57,7 +61,8 @@ Play all, Shuffle, photos for N seconds, videos whole or only the matching part.
 ## Memories
 
 A page on the left: choose who (one or more named people, any of them or only where they are together;
-nobody means everybody), where (the whole library, a source or one folder), the years, photos and videos or
+nobody means everybody), where (the whole library, a source, one folder or several chosen together on the
+left, like two days of a trip without the videos made of it beside them), the years, photos and videos or
 only one of them, the order (oldest first, newest first, shuffled) and how much: everything, the best of each
 year (about N minutes a year) or the best of it all (about N minutes in total). What that gives shows right
 below as pictures in the order they play; a shot is taken out with the cross on it. A person's tab and a

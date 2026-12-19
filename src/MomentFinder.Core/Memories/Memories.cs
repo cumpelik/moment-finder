@@ -36,6 +36,8 @@ public sealed record MemoriesOptions
     public long? SourceId { get; init; }
     /// <summary>With SourceId: only this folder of the source and the folders in it.</summary>
     public string? Folder { get; init; }
+    /// <summary>Several folders chosen together (any of them, each with the folders in it), e.g. two days of a trip.</summary>
+    public IReadOnlyList<FolderRef> Folders { get; init; } = [];
     public int? FromYear { get; init; }
     /// <summary>The last year, the whole of it.</summary>
     public int? ToYear { get; init; }

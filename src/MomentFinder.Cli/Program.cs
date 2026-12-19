@@ -54,7 +54,7 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
           bucket create <name>
           bucket add <name> <query...>     add search results to a bucket
           bucket export <name> <folder> [--no-numbers]
-          memories [--person <name>]... [--together] [--source <id>] [--folder <folder>] [--years <from>-<to>]
+          memories [--person <name>]... [--together] [--source <id>] [--folder <folder>]... [--years <from>-<to>]
                    [--photos | --videos] [--newest | --shuffle] [--per-year <min> | --total <min>]
                    [--photo-seconds <n>] [--min-moment-seconds <n>] [--moment-seconds <n>] [--holder <0-100>] [--prepare-360] [--movie <file.mp4> [--music <folder>]]
                                            what Memories plays: the photos and video moments of people, a place and years;
@@ -548,6 +548,7 @@ async Task<int> MemoriesCommand(string[] a)
 {
     var o = new MemoriesOptions();
     var persons = new List<long>();
+    var folders = new List<string>();
     string? movie = null, music = null;
     for (var i = 0; i < a.Length; i++)
     {
@@ -564,7 +565,7 @@ async Task<int> MemoriesCommand(string[] a)
                     break;
                 case "--together": o = o with { Together = true }; break;
                 case "--source": o = o with { SourceId = Number() }; break;
-                case "--folder": o = o with { Folder = Value().Trim('/') }; break;
+                case "--folder": folders.Add(Value().Trim('/')); break;
                 case "--years":
                     var years = Value().Split('-');
                     o = o with { FromYear = int.Parse(years[0], CultureInfo.InvariantCulture), ToYear = int.Parse(years[^1], CultureInfo.InvariantCulture) };
@@ -590,7 +591,14 @@ async Task<int> MemoriesCommand(string[] a)
             return Fail(e.Message);
         }
     }
-    if (o.Folder != null && o.SourceId == null) return Fail("--folder needs --source");
+    if (folders.Count > 0 && o.SourceId == null) return Fail("--folder needs --source");
+    // Several folders: any of them (two days of a trip).
+    o = folders.Count switch
+    {
+        0 => o,
+        1 => o with { Folder = folders[0] },
+        _ => o with { SourceId = null, Folders = folders.Select(f => new FolderRef(o.SourceId!.Value, f)).ToList() },
+    };
     // What the search knows about the pictures tells photos of the same view apart and finds the calm part of a video.
     host.TryLoadSceneModel();
     var plan = new MemoriesBuilder(host.Repo, host.People, host.SceneIndex).Build(o with { PersonIds = persons }, Environment.TickCount);

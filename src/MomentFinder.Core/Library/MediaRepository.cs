@@ -10,6 +10,8 @@ public sealed record MediaFilter
     public long? SourceId { get; init; }
     /// <summary>With SourceId: only this folder of the source and the folders in it ("a/b", no slash at the ends).</summary>
     public string? Folder { get; init; }
+    /// <summary>Any of these folders (each with the folders in it): several chosen together.</summary>
+    public IReadOnlyList<FolderRef> Folders { get; init; } = [];
     public MediaKind? Kind { get; init; }
     /// <summary>Inclusive, TakenAt milliseconds.</summary>
     public long? From { get; init; }
@@ -27,6 +29,9 @@ public sealed record MediaFilter
     /// <summary>Videos with moments worth watching (InterestingMoments), the best first, each from its best moment.</summary>
     public bool BestMoments { get; init; }
 }
+
+/// <summary>A folder of a source ("a/b", no slash at the ends; empty: the whole source).</summary>
+public sealed record FolderRef(long SourceId, string Folder);
 
 /// <summary>What the scanner found on disk for one file.</summary>
 public sealed record ScannedFile(
@@ -384,6 +389,24 @@ public sealed class MediaRepository
             p.Add("folderLength", folder.Length + 1);
             p.Add("folderPrefix", folder + "/");
         }
+        if (filter.Folders.Count > 0)
+        {
+            sql.Append(" AND (");
+            for (var i = 0; i < filter.Folders.Count; i++)
+            {
+                var (inSource, inFolder) = (filter.Folders[i].SourceId, filter.Folders[i].Folder.Trim('/'));
+                sql.Append(i == 0 ? "" : " OR ").Append($"(m.source_id=@inSource{i}");
+                p.Add("inSource" + i, inSource);
+                if (inFolder.Length > 0)
+                {
+                    sql.Append($" AND substr(m.rel_path,1,@inLength{i})=@inPrefix{i}");
+                    p.Add("inLength" + i, inFolder.Length + 1);
+                    p.Add("inPrefix" + i, inFolder + "/");
+                }
+                sql.Append(')');
+            }
+            sql.Append(')');
+        }
         if (filter.Ids is { } ids) { sql.Append(" AND m.id IN @ids"); p.Add("ids", ids); }
         if (filter.Kind is { } kind) { sql.Append(" AND m.kind=@kind"); p.Add("kind", (int)kind); }
         if (filter.From is { } from) { sql.Append(" AND m.taken_at>=@from"); p.Add("from", from); }
@@ -627,7 +650,7 @@ public sealed class MediaRepository
         using var c = _db.Open();
         // rtrim(path, path without its slashes) leaves the path up to its last slash: the folder the file is in.
         return c.Query<PendingFolder>("""
-            SELECT s.name AS Source, rtrim(m.rel_path, replace(m.rel_path, '/', '')) AS Folder,
+            SELECT m.source_id AS SourceId, s.name AS Source, rtrim(m.rel_path, replace(m.rel_path, '/', '')) AS Folder,
                    SUM(m.listed=1) AS Listed,
                    SUM(m.listed=0 AND m.thumb_state=0) AS Thumbnails,
                    SUM(m.listed=0 AND m.thumb_state<>2 AND m.analysis_version<@analysisVersion) AS Search,
@@ -693,6 +716,7 @@ public sealed class FolderCount
 /// <summary>One folder with what waits in it (see MediaRepository.PendingFolders).</summary>
 public sealed class PendingFolder
 {
+    public long SourceId { get; init; }
     public string Source { get; init; } = "";
     /// <summary>The folder in the source, with a slash at its end; empty: the source's own top.</summary>
     public string Folder { get; init; } = "";

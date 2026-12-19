@@ -147,8 +147,9 @@
                         <!-- A source opens its folders under it like a file manager (the arrow); a folder is chosen like the source -->
                         <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" Background="Transparent" ToolTip.Tip="{Binding ToolTip}" Margin="{Binding Indent}">
                             <Grid.ContextMenu>
-                                <ContextMenu IsVisible="{Binding HasMenu}">
-                                    <MenuItem Header="{Binding MemoriesText}" Click="OnEntryMemories" IsVisible="{Binding CanMemories}" />
+                                <ContextMenu IsVisible="{Binding HasMenu}" Opened="OnEntryMenuOpened">
+                                    <!-- Its text says when it is for all the folders chosen together -->
+                                    <MenuItem Tag="memories" Header="{Binding MemoriesText}" Click="OnEntryMemories" IsVisible="{Binding CanMemories}" />
                                     <MenuItem Header="Rename..." Click="OnRenameEntry" IsVisible="{Binding CanRename}" />
                                     <MenuItem Header="Upload" Click="OnHereUpload" IsVisible="{Binding CanUpload}" />
                                     <MenuItem Header="New folder..." Click="OnTreeNewFolder" IsVisible="{Binding CanUpload}" />
@@ -179,6 +180,9 @@
                             </Panel>
                             <mi:MaterialIcon Grid.Column="1" Kind="{Binding Icon}" Margin="0,0,8,0" Classes.task="{Binding IsTask}" />
                             <DockPanel Grid.Column="2">
+                                <!-- Not gone through yet (people, search): a clock, as a cloud drive marks files on their way -->
+                                <mi:MaterialIcon DockPanel.Dock="Right" Kind="{Binding LeftIcon}" Width="13" Height="13" Margin="4,0,0,0" Opacity="0.7"
+                                                 Foreground="{DynamicResource SelectionBrush}" IsVisible="{Binding HasLeft}" ToolTip.Tip="{Binding LeftTip}" />
                                 <mi:MaterialIcon DockPanel.Dock="Right" Kind="LockOutline" Width="13" Height="13" Margin="4,0,0,0" Opacity="0.6"
                                                  IsVisible="{Binding IsLocked}" ToolTip.Tip="Read-only: turn it off on the folder's tab above the photos, or with a right click (with the password)" />
                                 <mi:MaterialIcon DockPanel.Dock="Right" Kind="LockOpenVariantOutline" Width="13" Height="13" Margin="4,0,0,0" Foreground="#F59E0B"
@@ -209,7 +213,8 @@
                 </Grid>
                 <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
-                        <ListBox x:Name="Sidebar" Classes="sidebar" ItemsSource="{Binding SidebarItems}"
+                        <!-- Several folders can be chosen together with Ctrl or Shift: what is in any of them shows -->
+                        <ListBox x:Name="Sidebar" Classes="sidebar" ItemsSource="{Binding SidebarItems}" SelectionMode="Multiple"
                                  ScrollViewer.VerticalScrollBarVisibility="Disabled"
                                  SelectionChanged="OnSidebarSelectionChanged" Margin="0,2,0,0" />
                         <!-- A line parts the names from Who is this and the review above them, so those two are not lost among the people -->
@@ -615,7 +620,7 @@
                                         <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Play" />
                                         <StackPanel Orientation="Horizontal">
                                             <views:RibbonButton Icon="MovieOpenPlayOutline" Text="Memories of this folder" Click="OnEntryMemories"
-                                                                ToolTip.Tip="The best photos and video moments of this folder, a few minutes of them, played one after another (a trip, a year)" />
+                                                                ToolTip.Tip="The best photos and video moments of this folder, a few minutes of them, played one after another (a trip, a year). With Ctrl or Shift on the left, more folders go with it (two days of a trip)" />
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
@@ -647,6 +652,26 @@
                         </Border>
                     </TabItem>
 
+                    <!-- Several folders chosen together on the left (Ctrl or Shift) -->
+                    <TabItem x:Name="FoldersTab" Classes="context" IsVisible="{Binding IsFoldersTab}">
+                        <TabItem.Header>
+                            <TextBlock Classes="contexttab" Text="{Binding ScopeTabTitle}" />
+                        </TabItem.Header>
+                        <Border Classes="band">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rgroup context">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Play" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="MovieOpenPlayOutline" Text="Memories of these folders" Click="OnEntryMemories"
+                                                                ToolTip.Tip="The best photos and video moments of all the folders chosen on the left, a few minutes of them, played one after another" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </TabItem>
+
                     <TabItem x:Name="CloudFolderTab" Classes="context" IsVisible="{Binding IsCloudFolderTab}">
                         <TabItem.Header>
                             <TextBlock Classes="contexttab" Text="{Binding ScopeTabTitle}" />
@@ -658,7 +683,7 @@
                                         <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Play" />
                                         <StackPanel Orientation="Horizontal">
                                             <views:RibbonButton Icon="MovieOpenPlayOutline" Text="Memories of this folder" Click="OnEntryMemories"
-                                                                ToolTip.Tip="The best photos and video moments of this folder, a few minutes of them, played one after another (a trip, a year)" />
+                                                                ToolTip.Tip="The best photos and video moments of this folder, a few minutes of them, played one after another (a trip, a year). With Ctrl or Shift on the left, more folders go with it (two days of a trip)" />
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>

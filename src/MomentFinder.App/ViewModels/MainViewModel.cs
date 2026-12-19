@@ -228,7 +228,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// worked out in the background, the sidebar shows the last ones and is built again when they change.
     /// </summary>
     private sealed record SidebarCounts(int Groups, long Suggestions, int Best, LibraryStats Stats, Dictionary<long, long> BySource,
-        List<Person> Persons, List<FolderCount> Folders)
+        List<Person> Persons, List<FolderCount> Folders, List<PendingFolder> Pending, bool HasSearch, bool HasPeople)
     {
         // Equal when the sidebar would look the same (the dictionaries and lists compared by content).
         public bool Same(SidebarCounts? other) => other != null && Groups == other.Groups && Suggestions == other.Suggestions &&
@@ -236,7 +236,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Stats.Videos == other.Stats.Videos && Stats.Analyzed == other.Stats.Analyzed && BySource.Count == other.BySource.Count &&
             BySource.All(kv => other.BySource.GetValueOrDefault(kv.Key, -1) == kv.Value) &&
             Persons.Select(p => (p.Id, p.Name, p.MediaCount)).SequenceEqual(other.Persons.Select(p => (p.Id, p.Name, p.MediaCount))) &&
-            Folders.Select(f => (f.SourceId, f.Folder, f.Count)).SequenceEqual(other.Folders.Select(f => (f.SourceId, f.Folder, f.Count)));
+            Folders.Select(f => (f.SourceId, f.Folder, f.Count)).SequenceEqual(other.Folders.Select(f => (f.SourceId, f.Folder, f.Count))) &&
+            HasSearch == other.HasSearch && HasPeople == other.HasPeople &&
+            Pending.Select(f => (f.SourceId, f.Folder, f.Listed, f.Thumbnails, f.Search, f.People))
+                .SequenceEqual(other.Pending.Select(f => (f.SourceId, f.Folder, f.Listed, f.Thumbnails, f.Search, f.People)));
     }
 
     private SidebarCounts? _counts;
@@ -264,7 +267,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     _host.Repo.Stats(Indexer.AnalysisVersion),
                     _host.Repo.CountBySource(),
                     _host.People.ListPersons(),
-                    _host.Repo.FolderCounts().OrderBy(f => f.SourceId).ThenBy(f => f.Folder, StringComparer.Ordinal).ToList());
+                    _host.Repo.FolderCounts().OrderBy(f => f.SourceId).ThenBy(f => f.Folder, StringComparer.Ordinal).ToList(),
+                    // What the analysis still has to do in each folder: its mark on the left.
+                    _host.Repo.PendingFolders(Indexer.AnalysisVersion).OrderBy(f => f.SourceId).ThenBy(f => f.Folder, StringComparer.Ordinal).ToList(),
+                    _host.Indexer.HasSearch, _host.Indexer.HasPeople);
             }
             catch (Exception e) when (e is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
             {
@@ -336,7 +342,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 entry = entry with { CloudTip = $"Being added to {outgoing.TargetName}: see it there. Nothing here is deleted." };
             var folders = away ? null : FolderTree(s.Id, entry.CanUpload);
             var open = folders is { Children.Count: > 0 } && _openFolders.Contains((s.Id, ""));
-            SidebarItems.Add(entry with { HasFolders = folders is { Children.Count: > 0 }, IsOpen = open });
+            SidebarItems.Add(WithLeft(entry, folders) with { HasFolders = folders is { Children.Count: > 0 }, IsOpen = open });
             if (open) AddFolders(folders!, entry, 1);
             // A clone is in the library from the start, at its place among the sources, with how far its copy is.
             if (mirror != null && _host.Cloud.MoveRequested(mirror.Id)) SidebarItems.Add(CloneEntry(s, mirror));
@@ -372,8 +378,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ActiveBucket = activeId is { } id ? Buckets.FirstOrDefault(b => b.Id == id) : null;
         OnPropertyChanged(nameof(HasBuckets));
         _rebuilding = false;
+        // The folders chosen together stay, those still on the left (one closed above them is not).
+        _moreFolders = restored is { Kind: SidebarKind.Source }
+            ? _moreFolders.Select(f => SidebarEntries.FirstOrDefault(e => e.SamePlace(f))).OfType<SidebarEntry>().Where(f => !f.SamePlace(restored)).ToList()
+            : [];
+        _choosingFolders = true;
         // A removed scope falls back to the whole library (and searches again).
         SelectedSidebarItem = restored ?? SidebarItems.OfType<SidebarEntry>().First();
+        _choosingFolders = false;
         // Read-only turned on or off: what can be done in the folder shown changes with it.
         if (SelectedSidebarItem is SidebarEntry now) _scope = now;
         OnPropertyChanged(nameof(IsCloudScope));
@@ -388,6 +400,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         public string Path { get; } = path;
         public long Total { get; set; }
+        /// <summary>What the analysis still has to do in all of it (MediaRepository.PendingFolders).</summary>
+        public long Listed { get; set; }
+        public long Search { get; set; }
+        public long People { get; set; }
+        /// <summary>Photos and videos not gone through yet: only known from the cloud's list, or waiting for a step.</summary>
+        public long Left { get; set; }
         public SortedDictionary<string, FolderNode> Children { get; } = new(StringComparer.Create(CultureInfo.CurrentCulture, CompareOptions.IgnoreCase));
     }
 
@@ -414,7 +432,46 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 node = child;
             }
         }
+        var (hasSearch, hasPeople) = (_counts?.HasSearch ?? false, _counts?.HasPeople ?? false);
+        foreach (var pending in (_counts?.Pending ?? []).Where(f => f.SourceId == sourceId))
+        {
+            // A file waits until each step is done with it: the step with the most left says how many wait.
+            var left = pending.Listed + Math.Max(pending.Thumbnails, Math.Max(hasSearch ? pending.Search : 0, hasPeople ? pending.People : 0));
+            FolderNode? node = root;
+            foreach (var part in pending.Folder.Split('/', StringSplitOptions.RemoveEmptyEntries).Prepend(""))
+            {
+                if (part.Length > 0 && !node.Children.TryGetValue(part, out node)) break;
+                node.Listed += pending.Listed;
+                node.Search += hasSearch ? pending.Search : 0;
+                node.People += hasPeople ? pending.People : 0;
+                node.Left += left;
+            }
+        }
         return root;
+    }
+
+    /// <summary>
+    /// A folder the analysis has not gone through yet (people, the search) has a mark, like files on their way in a
+    /// cloud drive; its tip says what waits. A folder with nothing left has none.
+    /// </summary>
+    private SidebarEntry WithLeft(SidebarEntry entry, FolderNode? node)
+    {
+        if (node == null || _counts == null) return entry;
+        if (node.Left == 0)
+            return _counts is { HasSearch: true, HasPeople: true } && node.Total > 0
+                ? entry with { ToolTip = entry.ToolTip + "\nAll gone through: the people and the search know everything here." }
+                : entry;
+        var lines = new List<string> { $"Not gone through yet: {node.Left:N0} of {node.Total:N0} photos and videos here." };
+        if (node.People > 0) lines.Add($"People: {node.People:N0} still to be looked through.");
+        if (node.Search > 0) lines.Add($"Search: {node.Search:N0} still to be learned.");
+        if (node.Listed > 0) lines.Add($"{node.Listed:N0} known only from the cloud's list, not read yet.");
+        lines.Add("What is going on (on the left) says how far it is.");
+        return entry with
+        {
+            Left = node.Left,
+            LeftInCloud = node.Listed == node.Left,
+            LeftTip = string.Join("\n", lines),
+        };
     }
 
     /// <summary>The open folders of a source under it, each folder's own open folders under it.</summary>
@@ -423,7 +480,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var (name, node) in parent.Children)
         {
             var open = node.Children.Count > 0 && _openFolders.Contains((source.Id, node.Path));
-            SidebarItems.Add(new SidebarEntry(SidebarKind.Source, source.Id, name, node.Total.ToString("N0", CultureInfo.CurrentCulture),
+            SidebarItems.Add(WithLeft(new SidebarEntry(SidebarKind.Source, source.Id, name, node.Total.ToString("N0", CultureInfo.CurrentCulture),
                 $"{source.Name} / {node.Path.Replace("/", " / ")}")
             {
                 Folder = node.Path,
@@ -432,7 +489,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 IsOpen = open,
                 CanUpload = source.CanUpload,
                 IconOverride = source.CanUpload || source.IconOverride != null ? MaterialIconKind.FolderOutline : null,
-            });
+            }, node));
             if (open) AddFolders(node, source, depth + 1);
         }
     }
@@ -609,6 +666,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     partial void OnSelectedSidebarItemChanged(object? oldValue, object? newValue)
     {
         if (_rebuilding) return;
+        // Another place chosen alone: the folders chosen with the last one are not with it any more.
+        if (!_choosingFolders && newValue is SidebarEntry && _moreFolders.Count > 0)
+        {
+            _moreFolders = [];
+            _foldersChanged = true;
+        }
         if (newValue is SidebarHeader || newValue == null)
         {
             // Headers are not scopes; stay where we were.
@@ -617,7 +680,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         if (newValue is not SidebarEntry entry) return;
-        var same = entry.SamePlace(_scope);
+        var same = entry.SamePlace(_scope) && !_foldersChanged;
+        _foldersChanged = false;
         _scope = entry;
         UpdateScopeBanner();
         OnPropertyChanged(nameof(IsBucketScope));
@@ -646,9 +710,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         if (entry.Kind == SidebarKind.Memories)
         {
-            var (person, source, folder) = _memoriesFor;
+            var (person, source, folder, folders) = _memoriesFor;
             _memoriesFor = default;
-            Memories.Open(person, source, folder);
+            Memories.Open(person, source, folder, folders);
             return;
         }
         if (entry.Kind == SidebarKind.Groups)
@@ -673,6 +737,50 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private SidebarEntry? _scope;
     private bool _rebuilding;
 
+    // ---- several folders chosen together (Ctrl or Shift on the left) ----
+
+    /// <summary>The folders chosen with the one in CurrentScope: the photos and videos of all of them show together.</summary>
+    private List<SidebarEntry> _moreFolders = [];
+    private bool _choosingFolders;
+    private bool _foldersChanged;
+
+    /// <summary>All the folders chosen together, in their order on the left; one folder or another place: empty.</summary>
+    public IReadOnlyList<SidebarEntry> ScopeFolders => _scope is { Kind: SidebarKind.Source } first && _moreFolders.Count > 0
+        ? SidebarEntries.Where(e => e.SamePlace(first) || _moreFolders.Any(e.SamePlace)).ToList()
+        : [];
+    public bool IsSeveralFolders => _scope is { Kind: SidebarKind.Source } && _moreFolders.Count > 0;
+
+    /// <summary>
+    /// Folders chosen on the left with Ctrl or Shift: what is in any of them shows. The first stays the place the
+    /// tabs are about; one folder alone is chosen as usual.
+    /// </summary>
+    public void ChooseFolders(SidebarEntry first, IReadOnlyList<SidebarEntry> folders)
+    {
+        var more = folders.Where(f => f.Kind == SidebarKind.Source && !f.SamePlace(first)).DistinctBy(f => (f.Id, f.Folder)).ToList();
+        _foldersChanged = more.Count != _moreFolders.Count || more.Any(f => !_moreFolders.Any(f.SamePlace));
+        _moreFolders = more;
+        _choosingFolders = true;
+        try
+        {
+            if (ReferenceEquals(SelectedSidebarItem, first)) OnSelectedSidebarItemChanged(first, first);
+            else SelectedSidebarItem = first;
+        }
+        finally
+        {
+            _choosingFolders = false;
+        }
+        OnPropertyChanged(nameof(ScopeFolders));
+        OnPropertyChanged(nameof(IsSeveralFolders));
+    }
+
+    /// <summary>The folders chosen together as places in the library (a folder inside another chosen one is in it already).</summary>
+    public List<FolderRef> ScopeFolderRefs()
+    {
+        var all = ScopeFolders.Select(f => new FolderRef(f.Id, f.Folder)).ToList();
+        return all.Where(f => !all.Any(o => o != f && o.SourceId == f.SourceId && (o.Folder.Length == 0 || f.Folder.StartsWith(o.Folder + "/", StringComparison.Ordinal))))
+            .ToList();
+    }
+
     public SidebarEntry? CurrentScope => _scope;
     public bool IsBucketScope => CurrentScope?.Kind == SidebarKind.Bucket;
 
@@ -688,16 +796,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private HashSet<long> _changeable = [];
 
     /// <summary>The folder shown lives in the cloud and can be changed: its own actions show (upload, move, delete).</summary>
-    public bool IsCloudScope => CurrentScope is { Kind: SidebarKind.Source, CanUpload: true } && IsGridMode;
+    public bool IsCloudScope => CurrentScope is { Kind: SidebarKind.Source, CanUpload: true } && IsGridMode && !IsSeveralFolders;
 
     // ---- the ribbon: its tabs for what is chosen on the left ----
 
     /// <summary>A folder on a disk (or a computer's backup, a clone on its way): its tab, Folder.</summary>
-    public bool IsFolderTab => CurrentScope is { Kind: SidebarKind.Source, CanUpload: false } or { Kind: SidebarKind.Clone };
+    public bool IsFolderTab => !IsSeveralFolders && CurrentScope is { Kind: SidebarKind.Source, CanUpload: false } or { Kind: SidebarKind.Clone };
     /// <summary>A folder that lives in the cloud and can be changed: its tab, Cloud folder.</summary>
-    public bool IsCloudFolderTab => CurrentScope is { Kind: SidebarKind.Source, CanUpload: true };
+    public bool IsCloudFolderTab => !IsSeveralFolders && CurrentScope is { Kind: SidebarKind.Source, CanUpload: true };
+    /// <summary>Several folders chosen together: their own tab, Folders, with what can be done with all of them.</summary>
+    public bool IsFoldersTab => IsSeveralFolders;
     /// <summary>The title of the tab of what is chosen on the left: what it is and its name.</summary>
-    public string ScopeTabTitle => CurrentScope switch
+    public string ScopeTabTitle => IsSeveralFolders ? $"Folders: {string.Join(", ", ScopeFolders.Select(f => f.Name))}" : CurrentScope switch
     {
         { Kind: SidebarKind.Source, CanUpload: true } s => $"Cloud folder: {(s.IsSubfolder ? s.ToolTip : s.Name)}",
         { Kind: SidebarKind.Source, IsSubfolder: true } s => $"Folder: {s.ToolTip}",
@@ -726,7 +836,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             // Said whenever another place is chosen on the left, or the same one is made again (read-only turned on).
             case nameof(IsCloudScope):
-                foreach (var name in (string[])[nameof(CurrentScope), nameof(IsFolderTab), nameof(IsCloudFolderTab), nameof(ScopeTabTitle),
+                foreach (var name in (string[])[nameof(CurrentScope), nameof(IsFolderTab), nameof(IsCloudFolderTab), nameof(IsFoldersTab), nameof(ScopeTabTitle),
                              nameof(HasScopeTab), nameof(NotThisPersonText)])
                     base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(name));
                 break;
@@ -936,6 +1046,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private MediaFilter ScopeFilter() => WithDates(CurrentScope switch
     {
+        { Kind: SidebarKind.Source } when IsSeveralFolders => new MediaFilter { Folders = ScopeFolderRefs() },
         { Kind: SidebarKind.Source or SidebarKind.Clone } e => new MediaFilter { SourceId = e.Id, Folder = e.Folder },
         { Kind: SidebarKind.Best } => new MediaFilter { BestMoments = true, Kind = MediaKind.Video },
         { Kind: SidebarKind.Bucket } e => new MediaFilter { BucketId = e.Id },
@@ -1436,20 +1547,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // ---- memories ----
 
     /// <summary>Whose or which folder's memories the page opens with when it is chosen next.</summary>
-    private (long? PersonId, long? SourceId, string? Folder) _memoriesFor;
+    private (long? PersonId, long? SourceId, string? Folder, IReadOnlyList<FolderRef>? Folders) _memoriesFor;
 
     /// <summary>
     /// The page Memories: as it was left, or for a person (their memories) or a folder (the best of it in a few minutes).
     /// </summary>
-    public void OpenMemories(long? personId = null, long? sourceId = null, string? folder = null)
+    public void OpenMemories(long? personId = null, long? sourceId = null, string? folder = null, IReadOnlyList<FolderRef>? folders = null)
     {
         if (SidebarItems.OfType<SidebarEntry>().FirstOrDefault(e => e.Kind == SidebarKind.Memories) is not { } entry) return;
         if (IsMemoriesMode)
         {
-            Memories.Open(personId, sourceId, folder);
+            Memories.Open(personId, sourceId, folder, folders);
             return;
         }
-        _memoriesFor = (personId, sourceId, folder);
+        _memoriesFor = (personId, sourceId, folder, folders);
         SelectedSidebarItem = entry;
     }
 
