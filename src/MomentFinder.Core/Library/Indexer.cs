@@ -632,6 +632,11 @@ public sealed class Indexer : IDisposable
         foreach (var video in batch.Where(i => i.IsVideo))
         {
             if (_paused || IsPaused(WorkStage.Search)) break;
+            // Which video and whether it is still coming: a cloud video takes minutes, and the count stands still meanwhile.
+            var coming = video.Remote != null && Cloud.MediaFiles.LocalNow(video) == null ? ", coming from the cloud" : "";
+            Report(new IndexerStatus(IndexerPhase.Analysis,
+                $"Learning what is in the pictures, for the search, now the video {Path.GetFileName(video.RelPath)} ({Cloud.Rclone.SizeText(video.Size)}){coming}",
+                done, (int)stats.Total, false, WorkStage.Search));
             await arrived[video.Id];
             await AnalyzeVideoAsync(video, model, index, ct);
             _repo.SetAnalysisVersion(video.Id, AnalysisVersion);

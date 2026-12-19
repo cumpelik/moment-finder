@@ -170,6 +170,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (!_refreshThrottle!.IsEnabled) _refreshThrottle.Start();
         });
         host.Indexer.StatusChanged += st => Dispatcher.UIThread.Post(() => OnIndexerStatus(st));
+        Activity.IndexerTextChanged += text => IndexerText = text;
         host.Mirrors.StatusChanged += text => Dispatcher.UIThread.Post(() => MirrorText = text.Length > 0 ? text : CloudSummary());
         host.Mirrors.MirrorsChanged += () => Dispatcher.UIThread.Post(OnCloudChanged);
         host.Mirrors.FoldersChanged += host.Indexer.RequestScan;

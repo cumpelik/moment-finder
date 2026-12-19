@@ -53,6 +53,7 @@ public sealed partial class ActivityViewModel : ObservableObject
 {
     private readonly LibraryHost _host;
     private readonly DispatcherTimer _refresh;
+    private readonly DispatcherTimer _tick;
     private readonly WorkRow _shared = new(WorkStage.Shared, MaterialIconKind.AccountMultipleOutline, "Taking what the other computers made", false);
     private readonly WorkRow _reading = new(WorkStage.Reading, MaterialIconKind.FolderSearchOutline, "Reading the folders", true);
     private readonly WorkRow _thumbs = new(WorkStage.Thumbnails, MaterialIconKind.ImageMultipleOutline, "Making thumbnails", true);
@@ -115,6 +116,15 @@ public sealed partial class ActivityViewModel : ObservableObject
         // Every few seconds while the list is open; now and then for the status bar's short form.
         _refresh = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => _ = ReadAsync());
         _refresh.Start();
+        // The time so far goes on, and the estimate grows, also while one long item gives no news (a cloud video).
+        _tick = new DispatcherTimer(TimeSpan.FromSeconds(5), DispatcherPriority.Background, (_, _) =>
+        {
+            if (_status.Phase == IndexerPhase.Idle || _status.Total == 0) return;
+            Tail(DateTime.UtcNow);
+            Update();
+            IndexerTextChanged?.Invoke(IndexerText);
+        });
+        _tick.Start();
         _ = ReadAsync();
         jobs.PropertyChanged += (_, e) =>
         {
@@ -152,23 +162,33 @@ public sealed partial class ActivityViewModel : ObservableObject
             _stageStarted = now;
             _samples.Clear();
         }
-        _indexerTail = "";
-        if (st.Total > 0 && st.Phase != IndexerPhase.Idle)
-        {
-            _samples.Enqueue((now, st.Done));
-            while (_samples.Count > 2 && now - _samples.Peek().At > TimeSpan.FromMinutes(3)) _samples.Dequeue();
-            var tail = $"{st.Done:N0} / {st.Total:N0}";
-            var elapsed = now - _stageStarted;
-            if (elapsed > TimeSpan.FromSeconds(5)) tail += $"  ·  {Format.Span(elapsed)} so far";
-            // An estimate once there is something to measure: a few items over at least 10 s.
-            var (firstAt, firstDone) = _samples.Peek();
-            var span = (now - firstAt).TotalSeconds;
-            var made = st.Done - firstDone;
-            if (span >= 10 && made >= 3) tail += $"  ·  about {Format.Span(TimeSpan.FromSeconds((st.Total - st.Done) / (made / span)))} left";
-            _indexerTail = tail;
-        }
+        if (st.Total > 0 && st.Phase != IndexerPhase.Idle) _samples.Enqueue((now, st.Done));
+        Tail(now);
         Update();
-        return _indexerTail.Length == 0 ? st.Message : $"{st.Message} {_indexerTail}";
+        return IndexerText;
+    }
+
+    /// <summary>The indexer's line for the status bar, kept current between its messages too.</summary>
+    public event Action<string>? IndexerTextChanged;
+
+    private string IndexerText => _indexerTail.Length == 0 ? _status.Message : $"{_status.Message} {_indexerTail}";
+
+    /// <summary>How far, how long so far and about how long left, as of now.</summary>
+    private void Tail(DateTime now)
+    {
+        var st = _status;
+        _indexerTail = "";
+        if (st.Total == 0 || st.Phase == IndexerPhase.Idle || _samples.Count == 0) return;
+        while (_samples.Count > 2 && now - _samples.Peek().At > TimeSpan.FromMinutes(3)) _samples.Dequeue();
+        var tail = $"{st.Done:N0} / {st.Total:N0}";
+        var elapsed = now - _stageStarted;
+        if (elapsed > TimeSpan.FromSeconds(5)) tail += $"  ·  {Format.Span(elapsed)} so far";
+        // An estimate once there is something to measure: a few items over at least 10 s.
+        var (firstAt, firstDone) = _samples.Peek();
+        var span = (now - firstAt).TotalSeconds;
+        var made = st.Done - firstDone;
+        if (span >= 10 && made >= 3) tail += $"  ·  about {Format.Span(TimeSpan.FromSeconds((st.Total - st.Done) / (made / span)))} left";
+        _indexerTail = tail;
     }
 
     private bool _watching;
