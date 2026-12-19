@@ -21,8 +21,6 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
 {
     /// <summary>A video nobody named is in (the view from the top): more than a plain photo, less than people.</summary>
     private const double PlainVideoWorth = 0.35;
-    /// <summary>How long the cut of such a video is at most (and never longer than a moment may be).</summary>
-    private const int PlainCutMs = 8000;
     /// <summary>
     /// Photos taken at most this long after each other are one series when they look this much alike. Measured on
     /// real trip folders: pairs at 0.93 and above within three minutes were all the same people at the same spot
@@ -120,7 +118,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             var followed = runs360.Select(r => r.MediaId).ToHashSet();
             foreach (var video in videos360.Values.Where(v => !followed.Contains(v.Id)))
             {
-                var length = Math.Clamp(PlainCutMs, minMs, maxMs);
+                var length = PlainLength(video.Id, minMs, maxMs);
                 var middle = (int)((video.DurationMs ?? 0) / 2);
                 var (start, end) = Fit(middle, middle, video.DurationMs ?? 0, length, length);
                 if (end > start) shots.Add(new Shot(video, start, end, PlainVideoWorth, ShotKind.Video));
@@ -130,7 +128,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             {
                 if (o.Together && !persons.All(p => p == run.PersonId || run.With.Contains(p))) continue;
                 // A long run gives several shots, each following the person for a while: the best of them are taken.
-                foreach (var piece in Pieces(run.StartMs, run.EndMs, maxMs, minMs))
+                foreach (var piece in Pieces(run.StartMs, run.EndMs, maxMs, minMs, from => Varied(run.MediaId, from, minMs, maxMs)))
                 {
                     var (start, end) = Fit(piece.Start, piece.End, videos360[run.MediaId].DurationMs ?? 0, minMs, maxMs);
                     shots.Add(new Shot(videos360[run.MediaId], start, end, Run360Worth(run), ShotKind.Video)
@@ -147,7 +145,8 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
                 foreach (var moment in video.Moments)
                 {
                     if (o.Together && !persons.All(moment.PersonIds.Contains)) continue;
-                    var (start, end) = Fit(moment.StartMs, moment.EndMs, videos[video.MediaId].DurationMs ?? 0, minMs, maxMs);
+                    var (least, most) = MomentLengths(video.MediaId, moment.StartMs, minMs, maxMs);
+                    var (start, end) = Fit(moment.StartMs, moment.EndMs, videos[video.MediaId].DurationMs ?? 0, least, most);
                     shots.Add(new Shot(videos[video.MediaId], start, end, MomentWorth(moment), ShotKind.Video));
                 }
             // Nobody chosen: a video without anybody named (the view, the place) is there with one cut.
@@ -156,7 +155,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
                 var withPeople = found.Select(v => v.MediaId).ToHashSet();
                 foreach (var video in videos.Values.Where(v => !withPeople.Contains(v.Id)))
                 {
-                    var (start, end) = CalmCut(video.DurationMs ?? 0, scenes?.RowsOf(video.Id) ?? [], Math.Clamp(PlainCutMs, minMs, maxMs));
+                    var (start, end) = CalmCut(video.DurationMs ?? 0, scenes?.RowsOf(video.Id) ?? [], PlainLength(video.Id, minMs, maxMs));
                     if (end > start) shots.Add(new Shot(video, start, end, PlainVideoWorth, ShotKind.Video));
                 }
             }
@@ -165,6 +164,33 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         var chosen = Choose(shots, o, seed);
         return new MemoriesPlan(chosen, chosen.Sum(s => (long)s.LengthMs), leftOut, alike, unready, notLooked.Count, nameless);
     }
+
+    /// <summary>
+    /// A length between fromMs and toMs (half seconds) that differs from shot to shot but is always the same for the
+    /// same place of the same video: scenes all of one length feel like a machine cut them, and a plan made again
+    /// must not change (nor the views of 360 videos made for it).
+    /// </summary>
+    internal static int Varied(long mediaId, int startMs, int fromMs, int toMs)
+    {
+        if (toMs <= fromMs) return fromMs;
+        // SplitMix64 of the place: the same everywhere (string hashes differ from run to run).
+        var z = (ulong)mediaId * 0x9E3779B97F4A7C15UL + (ulong)startMs + 0x632BE59BD9B4E019UL;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+        z ^= z >> 31;
+        var steps = (toMs - fromMs) / 500;
+        return fromMs + (int)(z % (ulong)(steps + 1)) * 500;
+    }
+
+    /// <summary>A video nobody named is in (the view, the place): from the shortest a scene may be to two thirds of the way to the longest.</summary>
+    internal static int PlainLength(long mediaId, int minMs, int maxMs) => Varied(mediaId, -1, minMs, minMs + (maxMs - minMs) * 2 / 3);
+
+    /// <summary>
+    /// How long a moment of people plays: its own length when that is between these two. A short one is made a little
+    /// longer than the shortest (not all of them to the same), a long one is cut to somewhere in the upper half.
+    /// </summary>
+    internal static (int Least, int Most) MomentLengths(long mediaId, int startMs, int minMs, int maxMs) =>
+        (Varied(mediaId, startMs, minMs, minMs + (maxMs - minMs) / 3), Varied(mediaId, startMs + 1, (minMs + maxMs) / 2, maxMs));
 
     /// <summary>A 360 video can be cut now: its original is on this computer, or its playing copy.</summary>
     private static bool Ready360(MediaItem item) =>
@@ -217,15 +243,15 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
 
     /// <summary>
     /// The pieces of a long run: one when it is short enough, otherwise one after another, each as long as a moment
-    /// may be (the rest at the end too when it is not too short).
+    /// may be or as lengthAt says for the piece starting there (the rest at the end too when it is not too short).
     /// </summary>
-    internal static List<(int Start, int End)> Pieces(int start, int end, int maxMs, int minMs = 4000)
+    internal static List<(int Start, int End)> Pieces(int start, int end, int maxMs, int minMs = 4000, Func<int, int>? lengthAt = null)
     {
         if (maxMs <= 0 || end - start <= maxMs) return [(start, end)];
         var pieces = new List<(int, int)>();
-        for (var from = start; from < end; from += maxMs)
+        for (int from = start, to; from < end; from = to)
         {
-            var to = Math.Min(end, from + maxMs);
+            to = Math.Min(end, from + Math.Clamp(lengthAt?.Invoke(from) ?? maxMs, 1000, maxMs));
             if (to - from >= Math.Min(minMs, maxMs / 2) || pieces.Count == 0) pieces.Add((from, to));
         }
         return pieces;

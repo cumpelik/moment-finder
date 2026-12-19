@@ -256,8 +256,9 @@ public class MemoriesTests
 
         var plan = p.Builder.Build(new MemoriesOptions { SourceId = p.Source.Id, Folder = "trip" });
         Assert.Equal([photo, eva, view, ski], plan.Shots.Select(s => s.Item.Id));
-        // The video with nobody named plays its middle, eight seconds; the other one Eva's moment.
-        Assert.Equal((26_000, 34_000), (plan.Shots[2].StartMs, plan.Shots[2].EndMs));
+        // The video with nobody named plays its middle, as long as its scene is; the other one Eva's moment.
+        var length = MemoriesBuilder.PlainLength(view, 6000, 12000);
+        Assert.Equal((30_000 - length / 2, 30_000 - length / 2 + length), (plan.Shots[2].StartMs, plan.Shots[2].EndMs));
         Assert.InRange(plan.Shots[3].StartMs, 18_000, 20_000);
         // Somebody named is worth more than a view, a moving view more than a still one.
         Assert.True(plan.Shots[1].Worth > plan.Shots[2].Worth && plan.Shots[2].Worth > plan.Shots[0].Worth);
@@ -272,6 +273,31 @@ public class MemoriesTests
         Assert.Equal([(0, 12000), (12000, 24000), (24000, 30000)], MemoriesBuilder.Pieces(0, 30000, 12000));
         // A rest too short for a shot is left.
         Assert.Equal([(0, 12000), (12000, 24000)], MemoriesBuilder.Pieces(0, 26000, 12000));
+        // Pieces of their own lengths.
+        Assert.Equal([(0, 7000), (7000, 17000), (17000, 24000), (24000, 30000)],
+            MemoriesBuilder.Pieces(0, 30000, 12000, 6000, from => from == 7000 ? 10000 : 7000));
+    }
+
+    [Fact]
+    public void ScenesAreNotAllOfOneLength()
+    {
+        var lengths = Enumerable.Range(1, 40).Select(id => MemoriesBuilder.Varied(id, 5000, 6000, 12000)).ToList();
+        Assert.All(lengths, l => Assert.InRange(l, 6000, 12000));
+        Assert.All(lengths, l => Assert.Equal(0, l % 500));
+        Assert.True(lengths.Distinct().Count() >= 8, string.Join(",", lengths));
+        // The same place of the same video: the same length (the plan does not change when made again).
+        Assert.Equal(lengths, Enumerable.Range(1, 40).Select(id => MemoriesBuilder.Varied(id, 5000, 6000, 12000)));
+        Assert.Equal(6000, MemoriesBuilder.Varied(1, 0, 6000, 6000));
+
+        // A video without people: between the shortest and two thirds of the way up.
+        Assert.All(Enumerable.Range(1, 40), id => Assert.InRange(MemoriesBuilder.PlainLength(id, 6000, 12000), 6000, 10000));
+        // A moment: a short one a little over the shortest, a long one cut in the upper half.
+        Assert.All(Enumerable.Range(1, 40), id =>
+        {
+            var (least, most) = MemoriesBuilder.MomentLengths(id, 1000, 6000, 12000);
+            Assert.InRange(least, 6000, 8000);
+            Assert.InRange(most, 9000, 12000);
+        });
     }
 
     [Fact]

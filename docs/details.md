@@ -70,7 +70,9 @@ the same view (the same people at the same spot a few seconds apart) only the be
 
 Memories of a folder (a trip) start with nobody chosen and three minutes in total: the photos with the people
 you named first, the best moments of the videos, and of a video nobody named is in (the view from the top) its
-calmest eight seconds.
+calmest part. The scenes are not all of one length: a moment plays as long as it lasts, a short one a little
+over the shortest scene, a long one somewhere between the middle and the longest, a view without people
+somewhere in the shorter part. The same plan made again keeps the same lengths.
 
 The show never stops to load: the next shot is prepared behind the one on screen (a video stands opened on
 its first picture, silent) and the two change places with a short fade. A file that is not here from the cloud
