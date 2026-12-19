@@ -289,6 +289,31 @@ public class MemoriesTests
     }
 
     [Fact]
+    public void NobodyIsFollowedSceneAfterScene()
+    {
+        static InterestingMoments.Run360 Run(long track, long person, int from, int to) =>
+            new(1, track, person, from, to, (to - from) / 1000.0 * 0.5, [], 0.1);
+        // One skier seen for two minutes, nobody else: two scenes of them in a row at most, then the video ends.
+        var alone = MemoriesBuilder.Follow([Run(1, 0, 0, 120_000)], 6000, 12000);
+        Assert.InRange(alone.Count, 1, 2);
+        // Eva on two tracks (the analysis lost her for a moment) and Adam: she is one person, and they take turns.
+        var two = MemoriesBuilder.Follow([Run(1, 7, 0, 30_000), Run(2, 7, 30_000, 60_000), Run(3, 8, 0, 60_000)], 6000, 12000);
+        Assert.All(two.Zip(two.Skip(1)), p => Assert.NotEqual(p.First.Run.PersonId, p.Second.Run.PersonId));
+        Assert.InRange(two.Count(s => s.Run.PersonId == 7), 2, 4);
+    }
+
+    [Fact]
+    public void EverybodyGetsAFairPartOfTheShots()
+    {
+        // Eva is on ten photos (a little better ones), Adam on three; there is room for six.
+        var shots = Enumerable.Range(0, 13).Select(i => Photo(i, At(2020, 1, 1), i < 10 ? 0.55 : 0.5) with { PersonIds = [i < 10 ? 7L : 8L] }).ToList();
+        var chosen = MemoriesBuilder.Fill(shots, 30_000);
+        Assert.Equal(6, chosen.Count);
+        // Adam not left out, Eva at least as much.
+        Assert.InRange(chosen.Count(s => s.PersonIds[0] == 8), 2, 3);
+    }
+
+    [Fact]
     public void TheOneWithTheCameraIsFollowedAsMuchAsAsked()
     {
         static InterestingMoments.Run360 Run(long track, int from, int to, double height) =>

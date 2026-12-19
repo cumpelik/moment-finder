@@ -65,7 +65,9 @@ folder's tab open the page for them.
 
 Of a video only the moments play where the chosen people are big on the screen, each at most as long as
 chosen. When not everything fits the asked length, the best is taken and spread over the days, months and
-years, so one afternoon of a hundred photos does not take the place of the rest of the year. Of a series of
+years, so one afternoon of a hundred photos does not take the place of the rest of the year, and over the
+people: each shot of somebody makes their next ones count a little less, so everybody gets a part and who is
+on more of them still more. Of a series of
 the same view (the same people at the same spot a few seconds apart) only the best photo is taken then.
 
 Memories of a folder (a trip) start with nobody chosen and three minutes in total: the photos with the people
@@ -95,7 +97,8 @@ is still coming from the cloud the bar says so, and Next again goes further.
 person, close enough that they are about half of the picture's height, wider while others are near them, never
 jerky. Through a 360 video the view goes from one person to another the way a camera operator would choose:
 each scene follows the one most worth it from there on, somebody already followed counts less (the more so
-right after their own scene), and a scene ends early when somebody more worth it comes. So while several people
+right after their own scene, and nobody is followed more than twice in a row or four times in a video), and a
+scene ends early when somebody more worth it comes. So while several people
 ski together the scenes take turns among them instead of staying on the one holding the camera; the best of
 them are taken, and the same seconds of a video are not shown twice. A slider on the page (In 360 videos
 follow: only the others, also the one with the camera) says how much the one holding the camera on a stick is
@@ -111,7 +114,10 @@ hard ride (the snow shakes the camera) count a little more than standing about; 
 ride is hardest. The view is made from the
 original's two lenses at their full size (sharp when zoomed in, leveled by the camera's motion sensors at the
 moment each picture was taken, so a video at 25 pictures a second is as steady as one at 30; the two lenses
-brought to one brightness and colour where they meet, so the seam is not a line across the snow), or
+brought to one brightness and colour where they meet, so the seam is not a line across the snow, and
+fitted to each other there: the camera's own calibration leaves them up to two degrees apart, so somebody
+crossing the seam showed twice; the first time a camera is seen a few of its pictures are looked at, a few
+seconds, and its back lens is turned and scaled until the two meet), or
 from the playing copy when the original is not on this computer. A 360 video that is only in the cloud is
 taken when "Prepare the others too" is chosen: a video made of it downloads it first (gigabytes each).
 Making a view takes a while (the original is two 4K videos): about three to six times its length on a

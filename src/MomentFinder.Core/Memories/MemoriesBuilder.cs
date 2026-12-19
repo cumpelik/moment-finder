@@ -49,6 +49,11 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
     private const double VideoDecay = 0.7, HourDecay = 0.85, DayDecay = 0.6, MonthDecay = 0.85, YearDecay = 0.93;
     /// <summary>The same person followed through the same 360 video again (another piece of a long run).</summary>
     private const double TrackDecay = 0.6;
+    /// <summary>
+    /// Each shot taken of a named person makes their next ones worth this much less: everybody gets a fair part, and
+    /// who is on more of the photos and videos still has more of it.
+    /// </summary>
+    private const double PersonDecay = 0.85;
     /// <summary>The same time of the same video again (another person followed in a 360 video): the same moment twice.</summary>
     private const double SameTimeFactor = 0.25;
 
@@ -266,13 +271,20 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
 
     /// <summary>A person followed again in the same 360 video is worth this much less each time; right after their own scene less again.</summary>
     private const double FollowedAgain = 0.75, RightAgain = 0.7;
+    /// <summary>
+    /// Worth less than this part of what they were, a person is not followed in that video any more: at most twice
+    /// in a row, four times in all (the view goes on to somebody else, or the video ends there).
+    /// </summary>
+    private const double LeastAgain = 0.4;
 
     /// <summary>
     /// The scenes of one 360 video, the way a camera operator would choose whom to follow: from its first person
     /// seen to its last, each scene the one most worth following from there on, a person already followed worth less
     /// (the more so right after their own scene), so the view goes from one to another while several are around
     /// instead of staying on the longest seen (the one holding the camera). Each scene is as long as it may be
-    /// (Varied) or as the person is still there; nobody there for long enough: on to where somebody comes.
+    /// (Varied) or as the person is still there; nobody there for long enough: on to where somebody comes. Each
+    /// person a fair part: the one seen all the time is not followed scene after scene (LeastAgain), and two tracks
+    /// of one named person are one person.
     /// </summary>
     internal static List<(InterestingMoments.Run360 Run, int Start, int End)> Follow(IReadOnlyList<InterestingMoments.Run360> runs, int minMs, int maxMs,
         int holderShare = 80)
@@ -281,8 +293,10 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         // The one holding the camera not at all: as if not there (the view goes to the others, or nowhere).
         if (holderShare <= 0) runs = runs.Where(r => !IsHolder(r)).ToList();
         if (runs.Count == 0) return scenes;
-        var followed = new Dictionary<long, int>();
-        long? last = null;
+        var followed = new Dictionary<(long, long), int>();
+        (long, long)? last = null;
+        static (long Person, long Track) Who(InterestingMoments.Run360 r) => r.PersonId != 0 ? (r.PersonId, 0) : (0, r.Track);
+        double Again(InterestingMoments.Run360 r) => Math.Pow(FollowedAgain, followed.GetValueOrDefault(Who(r))) * (Who(r) == last ? RightAgain : 1);
         var at = runs.Min(r => r.StartMs);
         var end = runs.Max(r => r.EndMs);
         while (at < end)
@@ -290,14 +304,13 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             // Who can be followed from here (or from a moment later) for a while: most of a scene, or of all they
             // are seen when that is shorter.
             bool Enough(InterestingMoments.Run360 r, int t) => r.EndMs - Math.Max(t, r.StartMs) >= Math.Max(2000, 0.75 * Math.Min(minMs, r.LengthMs));
-            var here = runs.Where(r => r.StartMs <= at + 500 && Enough(r, at)).ToList();
+            var here = runs.Where(r => r.StartMs <= at + 500 && Enough(r, at) && Again(r) >= LeastAgain).ToList();
             if (here.Count == 0)
             {
-                at = runs.Where(r => r.StartMs > at).Select(r => r.StartMs).DefaultIfEmpty(end).Min();
+                at = runs.Where(r => r.StartMs > at && Again(r) >= LeastAgain).Select(r => r.StartMs).DefaultIfEmpty(end).Min();
                 continue;
             }
-            double Worth(InterestingMoments.Run360 r) =>
-                Run360Worth(r, holderShare) * Math.Pow(FollowedAgain, followed.GetValueOrDefault(r.Track)) * (r.Track == last ? RightAgain : 1);
+            double Worth(InterestingMoments.Run360 r) => Run360Worth(r, holderShare) * Again(r);
             var best = here.MaxBy(Worth)!;
             var worth = Worth(best);
             var from = Math.Max(at, best.StartMs);
@@ -311,8 +324,8 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             // Never shorter than a scene: the view stays where the person went (the end of the video cuts it, Fit).
             to = Math.Max(to, from + minMs);
             scenes.Add((best, from, to));
-            followed[best.Track] = followed.GetValueOrDefault(best.Track) + 1;
-            last = best.Track;
+            followed[Who(best)] = followed.GetValueOrDefault(Who(best)) + 1;
+            last = Who(best);
             at = to;
         }
         return scenes;
@@ -485,6 +498,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         var dayFactor = Enumerable.Repeat(1.0, days.Count).ToArray();
         var monthFactor = Enumerable.Repeat(1.0, months.Count).ToArray();
         var yearFactor = Enumerable.Repeat(1.0, years.Count).ToArray();
+        var personFactor = new Dictionary<long, double>();
         var picked = new bool[n];
         var left = budgetMs;
         while (true)
@@ -495,7 +509,8 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             {
                 if (picked[i] || shots[i].LengthMs > left) continue;
                 var value = shots[i].Worth * videoFactor[video[i]] * hourFactor[hour[i]] * dayFactor[day[i]] * monthFactor[month[i]] * yearFactor[year[i]] *
-                            (track[i] >= 0 ? trackFactor[track[i]] : 1) * (SeenAlready(i) ? SameTimeFactor : 1);
+                            (track[i] >= 0 ? trackFactor[track[i]] : 1) * (SeenAlready(i) ? SameTimeFactor : 1) *
+                            shots[i].PersonIds.Aggregate(1.0, (f, p) => f * personFactor.GetValueOrDefault(p, 1));
                 if (value > bestValue) (best, bestValue) = (i, value);
             }
             if (best < 0) break;
@@ -507,6 +522,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             dayFactor[day[best]] *= DayDecay;
             monthFactor[month[best]] *= MonthDecay;
             yearFactor[year[best]] *= YearDecay;
+            foreach (var p in shots[best].PersonIds) personFactor[p] = personFactor.GetValueOrDefault(p, 1) * PersonDecay;
         }
         return shots.Where((_, i) => picked[i]).ToList();
 
