@@ -94,6 +94,8 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
         public double StartSeconds { get; init; }
         /// <summary>The whole length; its last FadeFrames are the fade into the next shot.</summary>
         public int Frames { get; init; }
+        /// <summary>The longest it can be (a video has only so much after its start); null: any length (a still).</summary>
+        public int? MaxFrames { get; init; }
         public bool HasAudio { get; init; }
         public bool Hdr { get; init; }
         /// <summary>How the user turned the video (0, 90, 180, 270).</summary>
@@ -159,6 +161,26 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
         if (clips.All(c => c.Title))
             throw new MovieException("None of the photos and videos could be opened: " + string.Join(", ", leftOut.Take(3)));
 
+        // The music, and the shots changing on its beats.
+        var music = new List<(string File, double Seconds)>();
+        if (spec.MusicFolder is { Length: > 0 } folder)
+        {
+            var estimate = (clips.Sum(c => c.Frames - FadeFrames) + FadeFrames) / (double)Fps;
+            // A little more than needed: the shots on the beats make the movie a little longer or shorter.
+            var needed = estimate * 1.1 + 10;
+            music = await MusicAsync(folder, needed, spec.Seed, ct);
+            progress?.Report(new MovieProgress(count360, count360 + clips.Count + 2, "Listening to the beat of the music"));
+            var beats = new List<Beat>();
+            var offset = 0.0;
+            foreach (var (file, length) in music)
+            {
+                if (offset >= needed) break;
+                beats.AddRange((await Beats.OfAsync(file, Math.Min(length, needed - offset), ct)).Select(b => b with { Seconds = b.Seconds + offset }));
+                offset += length;
+            }
+            clips = OnBeats(clips, beats);
+        }
+
         // One file a shot, then the half second that fades out at the end.
         var total = count360 + clips.Count + 2;
         var files = new List<string>();
@@ -168,7 +190,7 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
             var prev = i > 0 ? clips[i - 1] : null;
             var cur = i < clips.Count ? clips[i] : null;
             progress?.Report(new MovieProgress(count360 + i, total, cur == null ? "The end" : $"Shot {i + 1} of {clips.Count}: {cur.Name}"));
-            var file = Path.Combine(workDir, $"shot_{i:D4}_{Hash(Encoding.UTF8.GetBytes($"{Look}|{prev?.Key}|{cur?.Key}"))}.mov");
+            var file = Path.Combine(workDir, $"shot_{i:D4}_{Hash(Encoding.UTF8.GetBytes($"{Look}|{prev?.Key}|{prev?.Frames}|{cur?.Key}|{cur?.Frames}"))}.mov");
             files.Add(file);
             if (File.Exists(file)) continue;
             var part = file + ".part";
@@ -187,13 +209,12 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
         var seconds = (clips.Sum(c => c.Frames - FadeFrames) + FadeFrames) / (double)Fps;
         var list = Path.Combine(workDir, "shots.txt");
         await File.WriteAllLinesAsync(list, new[] { "ffconcat version 1.0" }.Concat(files.Select(f => $"file '{f.Replace("'", "'\\''")}'")), ct);
-        var music = spec.MusicFolder is { Length: > 0 } folder ? await MusicAsync(folder, seconds, spec.Seed, ct) : [];
         var whole = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outFile))!, Path.GetFileNameWithoutExtension(outFile) + ".part.mp4");
         int done;
         string said;
         try
         {
-            (done, said) = await FFmpeg.RunFfmpegAsync(JoinArgs(list, music, seconds, whole, Voices(clips), spec.MusicBalance), ct);
+            (done, said) = await FFmpeg.RunFfmpegAsync(JoinArgs(list, music.Select(m => m.File).ToList(), seconds, whole, Voices(clips), spec.MusicBalance), ct);
         }
         catch (OperationCanceledException)
         {
@@ -241,6 +262,7 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
         return new Clip
         {
             Source = source, StartSeconds = shot.StartMs / 1000.0, Frames = FramesOf(shot.EndMs - shot.StartMs),
+            MaxFrames = info.Seconds > 0 ? Math.Max(FramesOf(shot.EndMs - shot.StartMs), (int)((info.Seconds - shot.StartMs / 1000.0) * Fps) - 1) : null,
             HasAudio = info.HasAudio, Hdr = info.IsHdr, Rotation = item.Rotation,
             Key = $"video:{item.Id}:{item.Size}:{item.Mtime}:{shot.StartMs}:{shot.EndMs}:{item.Rotation}", Name = item.FileName,
         };
@@ -253,7 +275,9 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
         var info = await FFmpeg.StreamInfoAsync(file, ct);
         return new Clip
         {
-            Source = file, StartSeconds = 0, Frames = FramesOf(shot.EndMs - shot.StartMs), HasAudio = info?.HasAudio ?? false,
+            // The view is made for its length: it can only be shorter.
+            Source = file, StartSeconds = 0, Frames = FramesOf(shot.EndMs - shot.StartMs), MaxFrames = FramesOf(shot.EndMs - shot.StartMs),
+            HasAudio = info?.HasAudio ?? false,
             Key = "view:" + Path.GetFileName(file), Name = item.FileName,
         };
     }
@@ -434,6 +458,47 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
     /// The shots' files joined as they are (no picture is encoded again), their sound mixed with the music: the
     /// pieces one after another for the movie's length, fading in and out, turned down while the videos speak.
     /// </summary>
+    /// <summary>How far (seconds) a change of shots moves to get onto a beat.</summary>
+    private const double BeatReach = 1.2;
+
+    /// <summary>
+    /// The shots made a little longer or shorter so each change (the middle of its fade) falls on a beat of the
+    /// music: the first beat of a bar most, the third one next, any beat otherwise, a strong one more than a weak
+    /// one, a near one more than a far one. A video is never longer than what it has after its start, a view of a
+    /// 360 video never longer than it was made, and no shot shorter than a second.
+    /// </summary>
+    internal static List<Clip> OnBeats(IReadOnlyList<Clip> clips, IReadOnlyList<Beat> beats)
+    {
+        var result = clips.ToList();
+        if (beats.Count == 0) return result;
+        var at = 0;
+        for (var i = 0; i < result.Count - 1; i++)
+        {
+            var clip = result[i];
+            var change = (at + clip.Frames - FadeFrames / 2.0) / Fps;
+            var least = Math.Max(2 * FadeFrames, clip.Frames - (int)(BeatReach * Fps));
+            var most = Math.Min(clip.MaxFrames ?? int.MaxValue, clip.Frames + (int)(BeatReach * Fps));
+            var best = -1;
+            var bestValue = double.NegativeInfinity;
+            foreach (var beat in beats)
+            {
+                var off = Math.Abs(beat.Seconds - change);
+                if (off > BeatReach) continue;
+                var frames = (int)Math.Round(beat.Seconds * Fps - at + FadeFrames / 2.0);
+                if (frames < least || frames > most) continue;
+                var value = (beat.Downbeat ? 1 : beat.HalfBar ? 0.6 : 0.3) * (0.5 + 0.5 * beat.Strength) - 0.4 * off / BeatReach;
+                if (value > bestValue)
+                {
+                    bestValue = value;
+                    best = frames;
+                }
+            }
+            if (best > 0) result[i] = clip with { Frames = best };
+            at += result[i].Frames - FadeFrames;
+        }
+        return result;
+    }
+
     /// <summary>When in the movie (seconds, the fades in and out included) a video plays its own sound.</summary>
     internal static List<(double Start, double End)> Voices(IReadOnlyList<Clip> clips)
     {
@@ -503,8 +568,8 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
         }
     }
 
-    /// <summary>Pieces for a movie of this length, in an order the seed decides; a folder with less music plays it again.</summary>
-    private static async Task<List<string>> MusicAsync(string folder, double seconds, int seed, CancellationToken ct)
+    /// <summary>Pieces for a movie of this length (and how long each is), in an order the seed decides; a folder with less music plays it again.</summary>
+    private static async Task<List<(string File, double Seconds)>> MusicAsync(string folder, double seconds, int seed, CancellationToken ct)
     {
         var all = MusicIn(folder).ToArray();
         new Random(seed).Shuffle(all);
@@ -518,7 +583,8 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
             lengths.Add((file, info.Seconds));
             have += info.Seconds;
         }
-        return Pieces(lengths, seconds);
+        var pieces = Pieces(lengths, seconds);
+        return pieces.Select(f => lengths.First(l => l.File == f)).ToList();
     }
 
     /// <summary>The pieces in their order until the length is covered, from the first one again when they are too short together.</summary>

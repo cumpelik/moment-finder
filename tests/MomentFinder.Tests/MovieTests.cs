@@ -106,6 +106,70 @@ public class MovieTests
         Assert.Equal("copy", without[without.IndexOf("-c:v") + 1]);
     }
 
+    /// <summary>Clicks at a tempo (mono, 22 050 a second), every fourth one louder.</summary>
+    private static float[] Clicks(double bpm, double seconds, double first = 0.3)
+    {
+        var samples = new float[(int)(seconds * 22050)];
+        var random = new Random(1);
+        for (var i = 0; i < samples.Length; i++) samples[i] = (float)(random.NextDouble() - 0.5) * 0.01f;
+        var n = 0;
+        for (var t = first; t < seconds - 0.1; t += 60 / bpm, n++)
+        {
+            var at = (int)(t * 22050);
+            var loud = n % 4 == 0 ? 0.9 : 0.4;
+            for (var i = 0; i < 1500 && at + i < samples.Length; i++)
+                samples[at + i] += (float)(loud * Math.Exp(-i / 300.0) * Math.Sin(i * 0.3));
+        }
+        return samples;
+    }
+
+    [Fact]
+    public void TheBeatsOfMusicAreFound()
+    {
+        var beats = Beats.Find(Clicks(120, 30));
+        Assert.InRange(beats.Count, 55, 60);
+        // On the clicks (0.3 s, then every half second), within a picture.
+        Assert.All(beats, b => Assert.InRange(Math.Abs((b.Seconds - 0.3 + 0.25) % 0.5 - 0.25), 0, 0.033));
+        // The loud ones start the bars.
+        Assert.All(beats.Where(b => b.Downbeat), b => Assert.InRange(Math.Abs((b.Seconds - 0.3 + 1) % 2 - 1), 0, 0.033));
+        Assert.InRange(beats.Zip(beats.Skip(1), (a, b) => b.Seconds - a.Seconds).Order().ElementAt(beats.Count / 2), 0.48, 0.52);
+        // Silence has no beat to change shots on.
+        Assert.Empty(Beats.Find(new float[22050 * 10]));
+    }
+
+    [Fact]
+    public void TheShotsChangeOnTheBeats()
+    {
+        // A bar every two seconds from 0, the beats every half second.
+        var beats = Enumerable.Range(0, 80).Select(i => new Beat(i * 0.5, 1, i % 4 == 0, i % 2 == 0)).ToList();
+        var clips = new List<Clip>
+        {
+            Photo with { Frames = 100 },
+            Video with { Frames = 200, MaxFrames = 210 },
+            Video with { Frames = 150, MaxFrames = 150 },
+            Photo with { Frames = 90 },
+        };
+        var timed = MovieRenderer.OnBeats(clips, beats);
+        Assert.Equal(clips.Count, timed.Count);
+        // Each change (the middle of its fade) on a beat, nothing moved by more than BeatReach.
+        var at = 0;
+        for (var i = 0; i < timed.Count - 1; i++)
+        {
+            var change = (at + timed[i].Frames - MovieRenderer.FadeFrames / 2.0) / MovieRenderer.Fps;
+            Assert.InRange(Math.Abs(change * 2 - Math.Round(change * 2)), 0, 0.05);
+            Assert.InRange(Math.Abs(timed[i].Frames - clips[i].Frames), 0, 36);
+            at += timed[i].Frames - MovieRenderer.FadeFrames;
+        }
+        // The first change was at 3.1 s: it goes to the bar at 4 s rather than to the plain beat at 3 s.
+        Assert.InRange((timed[0].Frames - MovieRenderer.FadeFrames / 2.0) / MovieRenderer.Fps, 3.98, 4.03);
+        // A video no longer than it has, a view no longer than it was made.
+        Assert.True(timed[1].Frames <= 210);
+        Assert.True(timed[2].Frames <= 150);
+        // The last shot keeps its length; without beats nothing changes.
+        Assert.Equal(90, timed[3].Frames);
+        Assert.Equal(clips.Select(c => c.Frames), MovieRenderer.OnBeats(clips, []).Select(c => c.Frames));
+    }
+
     // ---- a real movie ----
 
     private static async Task Ffmpeg(params string[] args)

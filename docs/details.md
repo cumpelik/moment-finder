@@ -109,7 +109,10 @@ and a television). Photos zoom slowly, towards the person you named on them; sho
 half a second; an upright photo or video stands on a blurred copy of itself; the videos keep their sound.
 The title (the folder of a trip, the names of the people, or what you type) opens it with the month or the
 years. Music comes from a folder you choose once: pieces of it play under the whole video, quieter while a
-video has its own sound. Nothing is asked when you make one: it is saved to the videos' folder under its
+video has its own sound. The shots change on the beat of the music: the application listens for the beats,
+then makes each shot up to a little over a second longer or shorter so the middle of its fade falls on one, the
+first beat of a bar most (a video never longer than it is, a view of a 360 video never longer than it was
+made). Music without a clear beat (a held tone, rain) leaves the shots as they are. Nothing is asked when you make one: it is saved to the videos' folder under its
 title, made in the background (its card on the page and What is going on show how far it is, with Stop and
 Pause), and goes on after a restart with the shots already made. A file that does not open is left out and
 said. HDR videos of phones are mapped down to ordinary colours, a camcorder's interlaced video is
