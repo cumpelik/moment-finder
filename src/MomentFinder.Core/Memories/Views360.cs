@@ -15,7 +15,7 @@ namespace MomentFinder.Memories;
 public sealed class Views360(PeopleRepository people, string cacheDir)
 {
     /// <summary>Changed when the look of the views changes: views made before are made again.</summary>
-    private const string Look = "2";
+    private const string Look = "3";
     /// <summary>The views kept: the least recently used go when there are more.</summary>
     private const long CacheLimit = 6L << 30;
 
