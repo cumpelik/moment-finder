@@ -92,8 +92,11 @@ is still coming from the cloud the bar says so, and Next again goes further.
 
 **360 videos** in Memories get a view that follows the people, as a camera operator would: turned to the
 person, close enough that they are about half of the picture's height, wider while others are near them, never
-jerky. Each named person seen in a 360 video is a shot of its own (a long ride gives several pieces, the best
-are taken), and the same seconds of a video are not taken twice for two people. With nobody chosen, people
+jerky. Through a 360 video the view goes from one person to another the way a camera operator would choose:
+each scene follows the one most worth it from there on, somebody already followed counts less (the more so
+right after their own scene), and a scene ends early when somebody more worth it comes. So while several people
+ski together the scenes take turns among them instead of staying on the one holding the camera; the best of
+them are taken, and the same seconds of a video are not shown twice. With nobody chosen, people
 without a name are followed too when they are seen for at least five seconds (one of the group, not a skier
 passing by), after the named ones. A 360 video the people analysis has not looked at yet gives a view ahead,
 and the page says how many those are. The view is made from the

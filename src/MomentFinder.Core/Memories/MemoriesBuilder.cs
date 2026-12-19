@@ -124,19 +124,16 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
                 if (end > start) shots.Add(new Shot(video, start, end, PlainVideoWorth, ShotKind.Video));
             }
         }
-        foreach (var run in runs360)
+        foreach (var video in runs360.Where(run => !o.Together || persons.All(p => p == run.PersonId || run.With.Contains(p))).GroupBy(r => r.MediaId))
+            // Through the video from one person to another, as long as each scene may be: the best of them are taken.
+            foreach (var (run, sceneStart, sceneEnd) in Follow(video.ToList(), minMs, maxMs))
             {
-                if (o.Together && !persons.All(p => p == run.PersonId || run.With.Contains(p))) continue;
-                // A long run gives several shots, each following the person for a while: the best of them are taken.
-                foreach (var piece in Pieces(run.StartMs, run.EndMs, maxMs, minMs, from => Varied(run.MediaId, from, minMs, maxMs)))
+                var (start, end) = Fit(sceneStart, sceneEnd, videos360[video.Key].DurationMs ?? 0, minMs, maxMs);
+                shots.Add(new Shot(videos360[video.Key], start, end, Run360Worth(run), ShotKind.Video)
                 {
-                    var (start, end) = Fit(piece.Start, piece.End, videos360[run.MediaId].DurationMs ?? 0, minMs, maxMs);
-                    shots.Add(new Shot(videos360[run.MediaId], start, end, Run360Worth(run), ShotKind.Video)
-                    {
-                        Track = run.Track,
-                        PersonIds = run.PersonId == 0 ? [] : [run.PersonId],
-                    });
-                }
+                    Track = run.Track,
+                    PersonIds = run.PersonId == 0 ? [] : [run.PersonId],
+                });
             }
         if (videos.Count > 0)
         {
@@ -241,20 +238,55 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             .OrderBy(s => s.Item.TakenAt).ThenBy(s => s.Item.Id).ThenBy(s => s.StartMs).ToList();
     }
 
+    /// <summary>A person followed again in the same 360 video is worth this much less each time; right after their own scene less again.</summary>
+    private const double FollowedAgain = 0.75, RightAgain = 0.7;
+
     /// <summary>
-    /// The pieces of a long run: one when it is short enough, otherwise one after another, each as long as a moment
-    /// may be or as lengthAt says for the piece starting there (the rest at the end too when it is not too short).
+    /// The scenes of one 360 video, the way a camera operator would choose whom to follow: from its first person
+    /// seen to its last, each scene the one most worth following from there on, a person already followed worth less
+    /// (the more so right after their own scene), so the view goes from one to another while several are around
+    /// instead of staying on the longest seen (the one holding the camera). Each scene is as long as it may be
+    /// (Varied) or as the person is still there; nobody there for long enough: on to where somebody comes.
     /// </summary>
-    internal static List<(int Start, int End)> Pieces(int start, int end, int maxMs, int minMs = 4000, Func<int, int>? lengthAt = null)
+    internal static List<(InterestingMoments.Run360 Run, int Start, int End)> Follow(IReadOnlyList<InterestingMoments.Run360> runs, int minMs, int maxMs)
     {
-        if (maxMs <= 0 || end - start <= maxMs) return [(start, end)];
-        var pieces = new List<(int, int)>();
-        for (int from = start, to; from < end; from = to)
+        var scenes = new List<(InterestingMoments.Run360, int, int)>();
+        if (runs.Count == 0) return scenes;
+        var followed = new Dictionary<long, int>();
+        long? last = null;
+        var at = runs.Min(r => r.StartMs);
+        var end = runs.Max(r => r.EndMs);
+        while (at < end)
         {
-            to = Math.Min(end, from + Math.Clamp(lengthAt?.Invoke(from) ?? maxMs, 1000, maxMs));
-            if (to - from >= Math.Min(minMs, maxMs / 2) || pieces.Count == 0) pieces.Add((from, to));
+            // Who can be followed from here (or from a moment later) for a while: most of a scene, or of all they
+            // are seen when that is shorter.
+            bool Enough(InterestingMoments.Run360 r, int t) => r.EndMs - Math.Max(t, r.StartMs) >= Math.Max(2000, 0.75 * Math.Min(minMs, r.LengthMs));
+            var here = runs.Where(r => r.StartMs <= at + 500 && Enough(r, at)).ToList();
+            if (here.Count == 0)
+            {
+                at = runs.Where(r => r.StartMs > at).Select(r => r.StartMs).DefaultIfEmpty(end).Min();
+                continue;
+            }
+            double Worth(InterestingMoments.Run360 r) =>
+                Run360Worth(r) * Math.Pow(FollowedAgain, followed.GetValueOrDefault(r.Track)) * (r.Track == last ? RightAgain : 1);
+            var best = here.MaxBy(Worth)!;
+            var worth = Worth(best);
+            var from = Math.Max(at, best.StartMs);
+            var to = Math.Min(best.EndMs, from + Varied(best.MediaId, from, minMs, maxMs));
+            // Somebody more worth following comes during the scene: it ends there, once it has been long enough.
+            foreach (var r in runs.Where(r => r.StartMs > from && r.StartMs < to && Worth(r) > worth))
+            {
+                var cut = Math.Max(from + minMs, r.StartMs);
+                if (cut < to && Enough(r, cut)) to = cut;
+            }
+            // Never shorter than a scene: the view stays where the person went (the end of the video cuts it, Fit).
+            to = Math.Max(to, from + minMs);
+            scenes.Add((best, from, to));
+            followed[best.Track] = followed.GetValueOrDefault(best.Track) + 1;
+            last = best.Track;
+            at = to;
         }
-        return pieces;
+        return scenes;
     }
 
     /// <summary>

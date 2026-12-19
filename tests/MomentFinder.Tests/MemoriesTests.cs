@@ -267,15 +267,25 @@ public class MemoriesTests
     }
 
     [Fact]
-    public void ALongRunIsCutIntoPieces()
+    public void A360VideoGoesFromOnePersonToAnother()
     {
-        Assert.Equal([(0, 8000)], MemoriesBuilder.Pieces(0, 8000, 12000));
-        Assert.Equal([(0, 12000), (12000, 24000), (24000, 30000)], MemoriesBuilder.Pieces(0, 30000, 12000));
-        // A rest too short for a shot is left.
-        Assert.Equal([(0, 12000), (12000, 24000)], MemoriesBuilder.Pieces(0, 26000, 12000));
-        // Pieces of their own lengths.
-        Assert.Equal([(0, 7000), (7000, 17000), (17000, 24000), (24000, 30000)],
-            MemoriesBuilder.Pieces(0, 30000, 12000, 6000, from => from == 7000 ? 10000 : 7000));
+        static InterestingMoments.Run360 Run(long track, int from, int to, double height = 0.1) =>
+            new(1, track, 0, from, to, (to - from) / 1000.0 * 0.5, [], height);
+        // The one with the camera seen all the time, two others while they ski along, nobody for a while.
+        var holder = Run(1, 0, 60_000, 0.45);
+        var scenes = MemoriesBuilder.Follow([holder, Run(2, 0, 25_000), Run(3, 5000, 30_000), Run(4, 70_000, 80_000)], 6000, 12000);
+        // One after another, never the same seconds twice, each as long as a scene may be.
+        Assert.All(scenes.Zip(scenes.Skip(1)), p => Assert.True(p.Second.Start >= p.First.End));
+        Assert.All(scenes, s => Assert.InRange(s.End - s.Start, 1000, 12000));
+        // While the others are there the view goes from one to another, not only along the one with the camera.
+        var early = scenes.Where(s => s.Start < 25_000).Select(s => s.Run.Track).ToList();
+        Assert.Contains(2L, early);
+        Assert.Contains(3L, early);
+        Assert.All(early.Zip(early.Skip(1)), p => Assert.NotEqual(p.First, p.Second));
+        // Then him, then after the gap the one who comes.
+        Assert.Contains(scenes, s => s.Run.Track == 1 && s.Start >= 25_000);
+        Assert.Equal(4, scenes[^1].Run.Track);
+        Assert.Empty(MemoriesBuilder.Follow([], 6000, 12000));
     }
 
     [Fact]
