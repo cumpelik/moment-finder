@@ -82,7 +82,7 @@
                 <TextBlock Classes="part" Text="Next" />
                 <TextBlock Classes="muted" Text="Nothing waits." IsVisible="{Binding !HasNext}" />
                 <TextBlock Classes="muted small" TextWrapping="Wrap" IsVisible="{Binding HasNext}"
-                           Text="The pictures are worked on from the top down: a step goes on when the ones above it are done or paused. Within a step the newest photos and videos go first. Pause a step and the one after it comes sooner. Who is who also runs in between for a moment: at the start, and right after you name someone." />
+                           Text="The pictures are worked on from the top down: a step goes on when the ones above it are done or paused. Within a step the newest photos and videos go first; for the search all photos before the videos. Pause a step and the one after it comes sooner. Who is who also runs in between for a moment: at the start, and right after you name someone." />
                 <ItemsControl ItemsSource="{Binding Next}" />
 
                 <!-- The cloud's work when it does not run: on its own schedule, it waits for nothing above -->

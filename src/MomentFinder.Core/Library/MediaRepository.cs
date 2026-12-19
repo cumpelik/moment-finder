@@ -487,7 +487,9 @@ public sealed class MediaRepository
         return c.Query<MediaRow>(
                 $"SELECT {MediaColumns}, s.root AS SourceRoot, s.remote AS SourceRemote FROM media m JOIN source s ON s.id=m.source_id " +
                 "WHERE m.analysis_version<@version AND m.thumb_state=1 AND m.missing=0 AND m.listed=0 AND s.enabled=1 " +
-                "ORDER BY m.taken_at DESC LIMIT @limit", new { version, limit })
+                // Photos first: one is read from its thumbnail in a moment, a video of a cloud folder comes whole. Newest
+                // first, the photos of 2017 waited a day behind the camcorder videos of later years.
+                "ORDER BY m.kind=2, m.taken_at DESC LIMIT @limit", new { version, limit })
             .Select(r => r.ToItem()).ToList();
     }
 
