@@ -76,6 +76,17 @@ public class Follow360Tests
 
     // ---- the picture ----
 
+    [Fact]
+    public void ThePictureTimeIsReadFromShowinfo()
+    {
+        Assert.Equal(0.48, Cut360.PictureTime(
+            "[Parsed_showinfo_1 @ 0x7649] n:  12 pts:  12000 pts_time:0.48    duration:   1000 duration_time:0.04    fmt:yuv420p"));
+        Assert.Equal(0, Cut360.PictureTime("[Parsed_showinfo_1 @ 0x7649] n:   0 pts:      0 pts_time:0       duration:      1"));
+        Assert.Null(Cut360.PictureTime("[Parsed_showinfo_1 @ 0x7649] config in time_base: 1/25, frame_rate: 25/1"));
+        Assert.Null(Cut360.PictureTime("[Parsed_showinfo_1 @ 0x7649] color_range:unknown color_space:unknown"));
+        Assert.Null(Cut360.PictureTime("Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'VID_1.insv':"));
+    }
+
     private static async Task Ffmpeg(params string[] args)
     {
         var psi = new ProcessStartInfo("ffmpeg") { RedirectStandardError = true };

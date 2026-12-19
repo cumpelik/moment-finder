@@ -55,9 +55,15 @@ public static class Cut360
         var length = (seconds + 1).ToString("0.###", CultureInfo.InvariantCulture);
         var picture = !source.Lenses ? "[0:v:0]" : only is { } one ? $"[0:v:{one}]" : "[0:v:0][0:v:1]hstack,";
         var tmp = outFile + ".part.mp4";
+        // The pictures come at the video's own rate (of a faster video the first one around each output picture's
+        // time), each with its time (showinfo): the leveling must be that of the moment the picture was taken. Leveled
+        // at the output picture's time instead (up to half a picture off at 25 a second), every shake of the stick
+        // comes back.
+        var bin = $"floor(t*{Fps}+0.5)";
         using var decode = FFmpeg.StartFfmpeg([
-            "-v", "error", "-nostdin", "-hwaccel", "auto", "-ss", start, "-t", length, "-i", source.Path,
-            "-filter_complex", $"{picture}fps={Fps},format=pix_fmts=yuv420p|yuvj420p[v]", "-map", "[v]", "-f", "rawvideo", "-",
+            "-hide_banner", "-nostats", "-v", "info", "-nostdin", "-hwaccel", "auto", "-ss", start, "-t", length, "-i", source.Path,
+            "-filter_complex", $"{picture}select='isnan(prev_selected_t)+gt({bin}\\,floor(prev_selected_t*{Fps}+0.5))',showinfo=checksum=0," +
+                               "format=pix_fmts=yuv420p|yuvj420p[v]", "-map", "[v]", "-f", "rawvideo", "-",
         ]);
         using var encode = FFmpeg.StartFfmpeg([
             "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", $"{Width}x{Height}", "-r", Fps.ToString(CultureInfo.InvariantCulture),
@@ -66,13 +72,35 @@ public static class Cut360
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
             "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-t", seconds.ToString("0.###", CultureInfo.InvariantCulture), "-movflags", "+faststart", tmp,
         ]);
-        var decodeErrors = decode.StandardError.ReadToEndAsync(CancellationToken.None);
+        // The times of the pictures, from showinfo's lines; the rest of what the decoder says is kept for errors.
+        var times = Channel.CreateUnbounded<double>();
+        var decodeErrors = Task.Run(async () =>
+        {
+            var said = new Queue<string>();
+            try
+            {
+                while (await decode.StandardError.ReadLineAsync(CancellationToken.None) is { } line)
+                {
+                    if (PictureTime(line) is { } t) times.Writer.TryWrite(t);
+                    else if (!line.StartsWith("[Parsed_showinfo", StringComparison.Ordinal) && !line.StartsWith(' '))
+                    {
+                        said.Enqueue(line);
+                        if (said.Count > 20) said.Dequeue();
+                    }
+                }
+            }
+            finally
+            {
+                times.Writer.TryComplete();
+            }
+            return string.Join('\n', said);
+        });
         var encodeErrors = encode.StandardError.ReadToEndAsync(CancellationToken.None);
         var inBytes = inWidth * inHeight * 3 / 2;
-        // Two pictures on their way: the next one is read while this one is sampled.
-        var free = Channel.CreateBounded<byte[]>(3);
-        var full = Channel.CreateBounded<byte[]>(2);
-        for (var i = 0; i < 3; i++) free.Writer.TryWrite(new byte[inBytes]);
+        // Pictures on their way: the one shown, the next one (to know when it takes over), one read meanwhile.
+        var free = Channel.CreateBounded<byte[]>(4);
+        var full = Channel.CreateBounded<(byte[] Picture, double Time)>(2);
+        for (var i = 0; i < 4; i++) free.Writer.TryWrite(new byte[inBytes]);
         var range = Range(source.FullRange);
         var output = new byte[Width * Height * 3 / 2];
         try
@@ -82,7 +110,8 @@ public static class Cut360
                 try
                 {
                     var stream = decode.StandardOutput.BaseStream;
-                    for (var k = 0; k < cameras.Count; k++)
+                    var last = double.NaN;
+                    while (true)
                     {
                         var buffer = await free.Reader.ReadAsync(ct);
                         var read = 0;
@@ -93,7 +122,11 @@ public static class Cut360
                             read += n;
                         }
                         if (read < inBytes) break;
-                        await full.Writer.WriteAsync(buffer, ct);
+                        // Without its time (should not happen): right after the one before.
+                        var time = await times.Reader.WaitToReadAsync(ct) && times.Reader.TryRead(out var t) ? t
+                            : double.IsNaN(last) ? 0 : last + 1.0 / Fps;
+                        last = time;
+                        await full.Writer.WriteAsync((buffer, time), ct);
                     }
                 }
                 finally
@@ -102,22 +135,35 @@ public static class Cut360
                 }
             }, ct);
             var sink = encode.StandardInput.BaseStream;
-            var frame = 0;
-            await foreach (var input in full.Reader.ReadAllAsync(ct))
+            async Task<(byte[] Picture, double Time)?> NextAsync() =>
+                await full.Reader.WaitToReadAsync(ct) && full.Reader.TryRead(out var p) ? p : null;
+            var shown = await NextAsync();
+            var next = await NextAsync();
+            for (var frame = 0; frame < cameras.Count && shown != null; frame++)
             {
-                var at = startSeconds + frame / (double)Fps;
-                var level = source.Lenses ? source.Motion?.LensFromLevel(at) ?? Rot3.Identity : Rot3.Identity;
+                // The picture taken nearest to this output picture's time (a slower video: some are shown twice).
+                var at = frame / (double)Fps;
+                while (next is { } n && n.Time <= at + 0.5 / Fps)
+                {
+                    await free.Writer.WriteAsync(shown.Value.Picture, ct);
+                    shown = next;
+                    next = await NextAsync();
+                }
+                var (input, time) = shown.Value;
+                var level = source.Lenses ? source.Motion?.LensFromLevel(startSeconds + time) ?? Rot3.Identity : Rot3.Identity;
                 Render(input, inWidth, inHeight, source, level, cameras[frame], range, output, only);
-                await free.Writer.WriteAsync(input, ct);
                 await sink.WriteAsync(output, ct);
-                frame++;
-                progress?.Report(frame / (double)cameras.Count);
+                progress?.Report((frame + 1) / (double)cameras.Count);
             }
-            await reading;
+            // The decoder may still be writing (the cut is shorter than what it reads): the reader must not wait on a full channel.
+            full.Writer.TryComplete();
+            while (full.Reader.TryRead(out _)) { }
+            free.Writer.TryComplete();
+            try { if (!decode.HasExited) decode.Kill(true); } catch (InvalidOperationException) { }
+            try { await reading; } catch (Exception e) when (e is ChannelClosedException or IOException) { }
             // The video ended before the cut: what there is.
             encode.StandardInput.Close();
             await encode.WaitForExitAsync(ct);
-            try { if (!decode.HasExited) decode.Kill(true); } catch (InvalidOperationException) { }
         }
         catch (Exception e) when (e is OperationCanceledException or IOException or ChannelClosedException)
         {
@@ -135,6 +181,18 @@ public static class Cut360
         }
         File.Move(tmp, outFile, true);
         return (true, errors);
+    }
+
+    /// <summary>The time of a picture from showinfo's line about it ("... n: 12 pts: 480 pts_time:0.48 ..."), or null for other lines.</summary>
+    internal static double? PictureTime(string line)
+    {
+        if (!line.StartsWith("[Parsed_showinfo", StringComparison.Ordinal)) return null;
+        var at = line.IndexOf(" pts_time:", StringComparison.Ordinal);
+        if (at < 0) return null;
+        var value = line.AsSpan(at + 10).TrimStart();
+        var end = value.IndexOf(' ');
+        if (end >= 0) value = value[..end];
+        return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var t) ? t : null;
     }
 
     /// <summary>

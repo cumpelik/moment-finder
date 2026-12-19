@@ -95,7 +95,8 @@ are taken), and the same seconds of a video are not taken twice for two people. 
 without a name are followed too when they are seen for at least five seconds (one of the group, not a skier
 passing by), after the named ones. A 360 video the people analysis has not looked at yet gives a view ahead,
 and the page says how many those are. The view is made from the
-original's two lenses at their full size (sharp when zoomed in, leveled by the camera's motion sensors), or
+original's two lenses at their full size (sharp when zoomed in, leveled by the camera's motion sensors at the
+moment each picture was taken, so a video at 25 pictures a second is as steady as one at 30), or
 from the playing copy when the original is not on this computer. A 360 video that is only in the cloud is
 taken when "Prepare the others too" is chosen: a video made of it downloads it first (gigabytes each).
 Making a view takes a while (the original is two 4K videos): about three to six times its length on a
