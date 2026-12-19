@@ -258,9 +258,11 @@ public class MovieTests
         // Interlaced, 1440 x 1080 with pixels a third wider than tall, as AVCHD camcorders store 16:9.
         await Ffmpeg("-f", "lavfi", "-i", "testsrc2=size=1440x1080:rate=50:duration=2", "-vf", "tinterlace=interleave_top,setsar=4/3,fieldorder=tff",
             "-c:v", "mpeg2video", "-flags", "+ildct+ilme", "-b:v", "8M", "-f", "mpegts", Path.Combine(lib.MediaDir, "cam.mts"));
-        // Ten bit HDR as a phone films it.
+        // Ten bit HDR as a phone films it. The colours are told to the encoder itself: with ffmpeg 8 (the build
+        // server) the -color_trc options alone did not get into the file.
         await Ffmpeg("-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=2", "-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-preset", "ultrafast",
-            "-x265-params", "log-level=error", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", Path.Combine(lib.MediaDir, "phone.mp4"));
+            "-x265-params", "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+            "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", Path.Combine(lib.MediaDir, "phone.mp4"));
         await lib.ScanAsync(lib.AddSource());
         var id = lib.Repo.Query(new MediaFilter()).ToDictionary(i => i.RelPath, i => i.Id);
         Assert.True((await FFmpeg.StreamInfoAsync(Path.Combine(lib.MediaDir, "phone.mp4"), ct))!.IsHdr);
