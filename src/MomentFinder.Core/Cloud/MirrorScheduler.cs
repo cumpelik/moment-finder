@@ -45,6 +45,7 @@ public sealed class MirrorScheduler : IDisposable
 
     private void SaidProblem(string key, string title, string why, DateTimeOffset started)
     {
+        if (Rclone.Unreachable(why)) why = Rclone.UnreachableText;
         if (_saidProblem.TryGetValue(key, out var said) && said == why) return;
         _saidProblem[key] = why;
         Log?.Add(WorkStage.Backups, $"{title} ({why.Split('\n')[0].Trim()})", started, DateTimeOffset.UtcNow - started, problem: true);

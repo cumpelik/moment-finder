@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using Material.Icons;
 using MomentFinder.Analysis;
 using MomentFinder.App.Services;
+using MomentFinder.Cloud;
 using MomentFinder.Library;
 
 namespace MomentFinder.App.ViewModels;
@@ -401,7 +402,8 @@ public sealed partial class ActivityViewModel : ObservableObject
         {
             var error = _host.Sync.LastError;
             var last = _host.Sync.LastSync is { } at ? $" The last one at {at.LocalDateTime.ToString("H:mm", CultureInfo.CurrentCulture)}." : "";
-            Waiting(_sync, error != null ? "The changes could not be exchanged: " + error.Split('\n')[0].Trim() + " Tried again every minute."
+            // The unreachable storage says by itself that it is tried again.
+            Waiting(_sync, error != null ? "The changes could not be exchanged: " + error.Split('\n')[0].Trim() + (error == Rclone.UnreachableText ? "" : " Tried again every minute.")
                 : "Every minute, and a few seconds after a change made here." + last + (_syncSaid.Length > 0 ? $" {_syncSaid}." : ""), error != null);
         }
 

@@ -17,6 +17,14 @@ public class CloudTests
     [InlineData("https://a.example/auth?prompt=select_account", "https://a.example/auth?prompt=select_account")]
     public void SignInAsksForTheAccount(string url, string expected) => Assert.Equal(expected, Rclone.WithAccountChoice(url));
 
+    [Theory]
+    // Seen on a notebook waking up: the name of the storage not found yet, then the connection given up.
+    [InlineData("""2026/12/20 02:37:37 NOTICE: Failed to lsjson with 2 errors: last error was: error in ListJSON: operation error S3: ListObjectsV2, https response error StatusCode: 0, RequestID: , HostID: , request send failed, Get "https://s3.eu-central-2.idrivee2.com/family-media?prefix=x": dial tcp: lookup s3.eu-central-2.idrivee2.com: no such host""", true)]
+    [InlineData("2026/12/20 06:10:24 NOTICE: Failed to lsjson with 2 errors: last error was: error in ListJSON: operation error S3: ListObjectsV2, https response error StatusCode: 200, RequestID: 18F2DDF55B4EB755, HostID: , deserialization failed, failed to decode response body, read tcp 192.168.0.198:57211->217.68.147.131:443: wsarecv: A connection attempt failed because the connected party did not properly respond after a period of time.", true)]
+    [InlineData("operation error S3: ListObjectsV2, https response error StatusCode: 403, api error SignatureDoesNotMatch", false)]
+    [InlineData("directory not found", false)]
+    public void NoNetworkIsToldFromAStorageSayingNo(string error, bool unreachable) => Assert.Equal(unreachable, Rclone.Unreachable(error));
+
     [Fact]
     public async Task SignInPageIsThereAfterRcloneEnded()
     {

@@ -137,7 +137,7 @@ public abstract partial class CloudWorkViewModel : ObservableObject
             : Has("BucketAlreadyExists") ? "A bucket of this name belongs to somebody else: choose another name."
             : Has("NoSuchBucket") ? "There is no such bucket, and it could not be made."
             : Has("AccessDenied") || Has("Forbidden") ? "The key is not allowed to do this. It has to read and write the bucket (and to make it, if it is not there)."
-            : Has("send request failed") || Has("no such host") || Has("dial tcp") || Has("connection refused") ? "The storage does not answer. Check the address and the internet connection."
+            : Rclone.Unreachable(error) ? "The storage does not answer. Check the address and the internet connection."
             : null;
         return meaning == null ? error : $"{meaning} ({error.Trim()})";
     }

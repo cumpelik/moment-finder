@@ -25,6 +25,19 @@ public sealed partial class Rclone
 
     public static bool IsAvailable => Exe.Value != null;
 
+    /// <summary>What it says when the storage could not be reached at all: no internet, or the computer had only just woken up.</summary>
+    public const string UnreachableText = "The storage could not be reached: no internet connection, or the computer had only just woken up. "
+        + "That is all right: it is tried again by itself, and nothing is lost.";
+
+    private static readonly string[] NetworkParts =
+    [
+        "no such host", "dial tcp", "read tcp", "write tcp", "send request failed", "connection refused", "connection reset",
+        "connection attempt failed", "wsarecv", "wsasend", "i/o timeout", "network is unreachable", "TLS handshake timeout",
+    ];
+
+    /// <summary>The error says the storage was not reached (the network), not that the storage said no.</summary>
+    public static bool Unreachable(string error) => NetworkParts.Any(part => error.Contains(part, StringComparison.OrdinalIgnoreCase));
+
     private static string? Locate()
     {
         var exe = OperatingSystem.IsWindows() ? "rclone.exe" : "rclone";

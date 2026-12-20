@@ -59,6 +59,16 @@ public sealed class LibrarySync : IDisposable
     public Task FirstRound => Enabled ? _firstRound.Task : Task.CompletedTask;
     public string? LastError { get; private set; }
 
+    /// <summary>Since when the storage has not been reachable (null: it was at the last round).</summary>
+    private DateTimeOffset? _unreachableSince;
+    private bool _unreachableSaid;
+
+    /// <summary>
+    /// A storage out of reach for a few minutes (the notebook waking up, the Wi-Fi coming back) heals by itself at
+    /// the next try: it goes into the history only when it lasts longer than this.
+    /// </summary>
+    public TimeSpan UnreachableSaidAfter { get; set; } = TimeSpan.FromMinutes(15);
+
     /// <summary>Where the changes taken in go for the history (null: not kept).</summary>
     public ActivityLog? Log { get; set; }
 
@@ -115,17 +125,35 @@ public sealed class LibrarySync : IDisposable
             if (given == 0) await RemoveOwnBackupAsync(cloud, root, ct);
             LastSync = DateTimeOffset.UtcNow;
             LastError = null;
+            _unreachableSince = null;
+            _unreachableSaid = false;
             StatusChanged?.Invoke(taken > 0 ? $"Took in {taken:N0} changes from the other computers" : "");
             if (taken > 0) Log?.Add(WorkStage.Sync, $"Took in {taken:N0} changes from the other computers", started, DateTimeOffset.UtcNow - started, taken);
         }
         catch (Exception e) when (e is RcloneException or IOException or JsonException)
         {
+            var why = e.Message;
+            bool say;
+            if (Rclone.Unreachable(why))
+            {
+                why = Rclone.UnreachableText;
+                _unreachableSince ??= started;
+                // A short one heals by itself at the next try; a long one is said once.
+                say = !_unreachableSaid && DateTimeOffset.UtcNow - _unreachableSince >= UnreachableSaidAfter;
+                _unreachableSaid |= say;
+            }
+            else
+            {
+                _unreachableSince = null;
+                _unreachableSaid = false;
+                say = LastError != why;
+            }
             // Said in the history when it starts (or the reason changes), not every minute it is tried again.
-            if (LastError != e.Message)
-                Log?.Add(WorkStage.Sync, "The changes could not be exchanged with the other computers: " + e.Message.Split('\n')[0].Trim(),
+            if (say)
+                Log?.Add(WorkStage.Sync, "The changes could not be exchanged with the other computers: " + why.Split('\n')[0].Trim(),
                     started, DateTimeOffset.UtcNow - started, problem: true);
-            LastError = e.Message;
-            StatusChanged?.Invoke("The changes could not be exchanged with the other computers: " + e.Message);
+            LastError = why;
+            StatusChanged?.Invoke("The changes could not be exchanged with the other computers: " + why);
         }
         finally
         {
