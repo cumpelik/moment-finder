@@ -1832,7 +1832,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var where = device == null ? "" : device.Contains("CPU", StringComparison.OrdinalIgnoreCase) ? " on the processor" : " on the graphics card";
             ModelText = $"AI ready: {string.Join(", ", parts)}{where}" + (missing.Count > 0 ? ", more after the download" : "");
             CanDownloadModel = missing.Count > 0;
-            if (people) RebuildSidebar();
+            // The folders' marks count what the loaded models still have to do
+            if (scene || people) RebuildSidebar();
             if (!string.IsNullOrWhiteSpace(QueryParser.Parse(SearchText, _host.Search.People).Text))
                 await RunSearchAsync(keepSelection: false);
         }

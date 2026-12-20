@@ -180,22 +180,25 @@
                             </Panel>
                             <mi:MaterialIcon Grid.Column="1" Kind="{Binding Icon}" Margin="0,0,8,0" Classes.task="{Binding IsTask}" />
                             <DockPanel Grid.Column="2">
-                                <!-- Not gone through yet (people, search): a clock, as a cloud drive marks files on their way -->
-                                <mi:MaterialIcon DockPanel.Dock="Right" Kind="{Binding LeftIcon}" Width="13" Height="13" Margin="4,0,0,0" Opacity="0.7"
-                                                 Foreground="{DynamicResource SelectionBrush}" IsVisible="{Binding HasLeft}" ToolTip.Tip="{Binding LeftTip}" />
                                 <mi:MaterialIcon DockPanel.Dock="Right" Kind="LockOutline" Width="13" Height="13" Margin="4,0,0,0" Opacity="0.6"
                                                  IsVisible="{Binding IsLocked}" ToolTip.Tip="Read-only: turn it off on the folder's tab above the photos, or with a right click (with the password)" />
                                 <mi:MaterialIcon DockPanel.Dock="Right" Kind="LockOpenVariantOutline" Width="13" Height="13" Margin="4,0,0,0" Foreground="#F59E0B"
                                                  IsVisible="{Binding IsTurnedOff}" ToolTip.Tip="Read-only is turned off until you turn it on or start MomentFinder again" />
                                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </DockPanel>
-                            <TextBlock Grid.Column="3" Classes="muted small" Text="{Binding Count}" VerticalAlignment="Center" Margin="6,0,0,0"
-                                       IsVisible="{Binding HasPlainCount}" />
-                            <Border Grid.Column="3" Classes="countbadge" Margin="6,0,0,0" IsVisible="{Binding HasBadge}">
-                                <TextBlock Classes="small" Text="{Binding Count}" />
-                            </Border>
-                            <TextBlock Grid.Column="3" Classes="muted small" Text="{Binding Progress.Text}" VerticalAlignment="Center"
-                                       Margin="6,0,0,0" IsVisible="{Binding HasProgress}" />
+                            <!-- Not gone through yet (people, search): a clock, as a cloud drive marks files on their way. What waits
+                                 shows over the clock and the count together, a target easy to hit; the rest of the row keeps its own tip -->
+                            <StackPanel Grid.Column="3" Orientation="Horizontal" Background="Transparent" ToolTip.Tip="{Binding LeftTip}">
+                                <mi:MaterialIcon Kind="{Binding LeftIcon}" Width="13" Height="13" Margin="4,0,0,0" Opacity="0.7" VerticalAlignment="Center"
+                                                 Foreground="{DynamicResource SelectionBrush}" IsVisible="{Binding HasLeft}" />
+                                <TextBlock Classes="muted small" Text="{Binding Count}" VerticalAlignment="Center" Margin="6,0,0,0"
+                                           IsVisible="{Binding HasPlainCount}" />
+                                <Border Classes="countbadge" Margin="6,0,0,0" IsVisible="{Binding HasBadge}">
+                                    <TextBlock Classes="small" Text="{Binding Count}" />
+                                </Border>
+                                <TextBlock Classes="muted small" Text="{Binding Progress.Text}" VerticalAlignment="Center"
+                                           Margin="6,0,0,0" IsVisible="{Binding HasProgress}" />
+                            </StackPanel>
                             <Button Grid.Column="4" Classes="icon sourcecloud" Click="OnSourceCloud" IsVisible="{Binding HasCloudButton}"
                                     ToolTip.Tip="{Binding CloudTip}" Margin="4,0,0,0">
                                 <mi:MaterialIcon Kind="{Binding CloudIcon}" Classes.attention="{Binding CloudAttention}"

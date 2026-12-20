@@ -58,7 +58,8 @@ public sealed record SidebarEntry(SidebarKind Kind, long Id, string Name, string
     /// <summary>All that waits is only known from the cloud's list: a cloud instead of the clock.</summary>
     public bool LeftInCloud { get; init; }
     public MaterialIconKind LeftIcon => LeftInCloud ? MaterialIconKind.CloudDownloadOutline : MaterialIconKind.ProgressClock;
-    public string LeftTip { get; init; } = "";
+    /// <summary>What waits; none on a folder with nothing left, so the count there shows the row's own tip.</summary>
+    public string? LeftTip { get; init; }
 
     /// <summary>A source in a cloud shows a cloud instead of a folder.</summary>
     public MaterialIconKind? IconOverride { get; init; }
