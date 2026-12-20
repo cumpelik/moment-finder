@@ -632,10 +632,7 @@ public sealed class Indexer : IDisposable
         foreach (var video in batch.Where(i => i.IsVideo))
         {
             if (_paused || IsPaused(WorkStage.Search)) break;
-            // Which video and whether it is still coming: a cloud video takes minutes, and the count stands still meanwhile.
-            var coming = video.Remote != null && Cloud.MediaFiles.LocalNow(video) == null ? ", coming from the cloud" : "";
-            Report(new IndexerStatus(IndexerPhase.Analysis,
-                $"Learning what is in the pictures, for the search, now the video {Path.GetFileName(video.RelPath)} ({Cloud.Rclone.SizeText(video.Size)}){coming}",
+            Report(new IndexerStatus(IndexerPhase.Analysis, "Learning what is in the pictures, for the search, now " + TheVideo(video),
                 done, (int)stats.Total, false, WorkStage.Search));
             await arrived[video.Id];
             await AnalyzeVideoAsync(video, model, index, ct);
@@ -652,6 +649,16 @@ public sealed class Indexer : IDisposable
                 await LookForPeopleAsync(video, ct);
             }
         }
+    }
+
+    /// <summary>
+    /// "the video 2026/Trip/VID_1.insv (1.2 GB), coming from the cloud": which video and whether it is still coming.
+    /// A cloud video (or a 360 one) takes minutes, and the count stands still meanwhile.
+    /// </summary>
+    private static string TheVideo(MediaItem video)
+    {
+        var coming = video.Remote != null && Cloud.MediaFiles.LocalNow(video) == null ? ", coming from the cloud" : "";
+        return $"the video {video.RelPath} ({Cloud.Rclone.SizeText(video.Size)}){coming}";
     }
 
     /// <summary>
@@ -677,6 +684,8 @@ public sealed class Indexer : IDisposable
             {
                 var item = batch[i];
                 if (_paused || IsPaused(WorkStage.People)) break;
+                if (item.IsVideo)
+                    Report(new IndexerStatus(IndexerPhase.People, "Looking for people in the pictures, now " + TheVideo(item), done, (int)stats.Total, false, WorkStage.People));
                 await fetched[i];
                 await LookForPeopleAsync(item, ct);
                 Report(new IndexerStatus(IndexerPhase.People, "Looking for people in the pictures", ++done, (int)stats.Total, false, WorkStage.People));

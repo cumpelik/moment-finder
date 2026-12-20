@@ -69,6 +69,22 @@
                                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                         <ProgressBar Value="{Binding Percent}" Minimum="0" Maximum="100" IsIndeterminate="{Binding !ProgressKnown}" />
                                         <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" />
+                                        <!-- Where it still has to go: a long step shows that it moves through the folders -->
+                                        <StackPanel Spacing="4" IsVisible="{Binding HasFolders}">
+                                            <TextBlock Classes="muted" Text="{Binding FoldersTitle}" />
+                                            <ScrollViewer MaxHeight="108" HorizontalScrollBarVisibility="Disabled">
+                                                <ItemsControl ItemsSource="{Binding Folders}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate DataType="vm:FolderLine">
+                                                            <Grid ColumnDefinitions="*,Auto" Margin="0,1,14,1">
+                                                                <TextBlock Text="{Binding Place}" TextTrimming="PrefixCharacterEllipsis" ToolTip.Tip="{Binding Place}" />
+                                                                <TextBlock Grid.Column="1" Classes="muted" Text="{Binding Count}" Margin="16,0,0,0" FontFeatures="tnum" />
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                        </StackPanel>
                                     </StackPanel>
                                     <Button Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Top" IsVisible="{Binding CanPause}"
                                             Content="{Binding PauseText}" ToolTip.Tip="{Binding PauseTip}"

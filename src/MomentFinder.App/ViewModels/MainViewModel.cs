@@ -1797,7 +1797,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IndexerProgress = st.Total > 0 ? 100.0 * st.Done / st.Total : 0;
         IndexerProgressKnown = st.Total > 0;
         IndexerText = Activity.OnIndexer(st);
+        // The folders' marks on the left follow the analysis now and then: the search and the people steps finish
+        // photos one by one and say nothing else, and a mark stayed on folders done hours before. At once when a
+        // step ends.
+        var stage = st.Phase == IndexerPhase.Idle ? WorkStage.None : st.Stage;
+        if (stage != _countsStage || st.Done != _countsDone && DateTime.UtcNow - _countsAt > TimeSpan.FromMinutes(1))
+        {
+            _countsStage = stage;
+            _countsDone = st.Done;
+            _countsAt = DateTime.UtcNow;
+            RefreshCounts();
+        }
     }
+
+    private WorkStage _countsStage;
+    private int _countsDone;
+    private DateTime _countsAt;
 
     [RelayCommand]
     /// <summary>All background work: the reading and analysis, and what goes to the cloud.</summary>

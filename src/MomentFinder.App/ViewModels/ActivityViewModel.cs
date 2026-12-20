@@ -327,6 +327,15 @@ public sealed partial class ActivityViewModel : ObservableObject
         if (current == WorkStage.Shared) Running(_shared);
         foreach (var row in new[] { _reading, _thumbs, _search, _people, _matching, _videos360 })
         {
+            // Where its photos and videos are, also while it runs: a long step shows where it still has to go.
+            row.ShowFolders(row.Stage switch
+            {
+                WorkStage.Reading when !indexer.ReadingWaits && p is { Listed: > 0 } => Where(f => f.Listed),
+                WorkStage.Thumbnails when p is { Thumbnails: > 0 } => Where(f => f.Thumbnails),
+                WorkStage.Search when indexer.HasSearch && p is { Search: > 0 } => Where(f => f.Search),
+                WorkStage.People when indexer.HasPeople && p is { People: > 0 } => Where(f => f.People),
+                _ => [],
+            });
             if (current == row.Stage && !row.Paused)
             {
                 Running(row);
@@ -342,14 +351,6 @@ public sealed partial class ActivityViewModel : ObservableObject
                 WorkStage.Matching => indexer.MatchingWaits ? "Once the people are looked for, all the photos are matched to the names." : "",
                 _ => "",
             };
-            row.ShowFolders(row.Stage switch
-            {
-                WorkStage.Reading when !indexer.ReadingWaits && p is { Listed: > 0 } => Where(f => f.Listed),
-                WorkStage.Thumbnails when p is { Thumbnails: > 0 } => Where(f => f.Thumbnails),
-                WorkStage.Search when indexer.HasSearch && p is { Search: > 0 } => Where(f => f.Search),
-                WorkStage.People when indexer.HasPeople && p is { People: > 0 } => Where(f => f.People),
-                _ => [],
-            });
             // A paused step with nothing to do holds nothing back: it shows again when work comes for it. The 360
             // copies are not counted ahead, so once paused they stay in sight with their Continue.
             if (waits.Length > 0 || row.Stage == WorkStage.Videos360 && indexer.IsPaused(row.Stage)) Waiting(row, waits);
