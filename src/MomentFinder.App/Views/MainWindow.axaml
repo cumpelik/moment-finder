@@ -150,6 +150,8 @@
                                 <ContextMenu IsVisible="{Binding HasMenu}" Opened="OnEntryMenuOpened">
                                     <!-- Its text says when it is for all the folders chosen together -->
                                     <MenuItem Tag="memories" Header="{Binding MemoriesText}" Click="OnEntryMemories" IsVisible="{Binding CanMemories}" />
+                                    <MenuItem Tag="prepare" Header="Prepare for watching..." Click="OnPrepare" IsVisible="{Binding CanPrepare}" />
+                                    <MenuItem Tag="release" Header="Release prepared copy" Click="OnRelease" IsVisible="{Binding IsPrepared}" />
                                     <MenuItem Header="Rename..." Click="OnRenameEntry" IsVisible="{Binding CanRename}" />
                                     <MenuItem Header="Upload" Click="OnHereUpload" IsVisible="{Binding CanUpload}" />
                                     <MenuItem Header="New folder..." Click="OnTreeNewFolder" IsVisible="{Binding CanUpload}" />
@@ -180,6 +182,9 @@
                             </Panel>
                             <mi:MaterialIcon Grid.Column="1" Kind="{Binding Icon}" Margin="0,0,8,0" Classes.task="{Binding IsTask}" />
                             <DockPanel Grid.Column="2">
+                                <!-- Prepared for watching: popcorn when everything is here, a download while it comes -->
+                                <mi:MaterialIcon DockPanel.Dock="Right" Kind="{Binding PrepareIcon}" Width="13" Height="13" Margin="4,0,0,0" Opacity="0.8"
+                                                 Foreground="{DynamicResource SelectionBrush}" IsVisible="{Binding IsPrepared}" ToolTip.Tip="{Binding PrepareTip}" />
                                 <mi:MaterialIcon DockPanel.Dock="Right" Kind="LockOutline" Width="13" Height="13" Margin="4,0,0,0" Opacity="0.6"
                                                  IsVisible="{Binding IsLocked}" ToolTip.Tip="Read-only: turn it off on the folder's tab above the photos, or with a right click (with the password)" />
                                 <mi:MaterialIcon DockPanel.Dock="Right" Kind="LockOpenVariantOutline" Width="13" Height="13" Margin="4,0,0,0" Foreground="#F59E0B"
@@ -624,6 +629,8 @@
                                         <StackPanel Orientation="Horizontal">
                                             <views:RibbonButton Icon="MovieOpenPlayOutline" Text="Memories of this folder" Click="OnEntryMemories"
                                                                 ToolTip.Tip="The best photos and video moments of this folder, a few minutes of them, played one after another (a trip, a year). With Ctrl or Shift on the left, more folders go with it (two days of a trip)" />
+                                            <views:RibbonButton Icon="Popcorn" Text="{Binding ScopePrepareText}" Click="OnScopePrepare" IsVisible="{Binding ScopeCanPrepare}"
+                                                                ToolTip.Tip="{Binding ScopePrepareTip}" />
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
@@ -668,6 +675,8 @@
                                         <StackPanel Orientation="Horizontal">
                                             <views:RibbonButton Icon="MovieOpenPlayOutline" Text="Memories of these folders" Click="OnEntryMemories"
                                                                 ToolTip.Tip="The best photos and video moments of all the folders chosen on the left, a few minutes of them, played one after another" />
+                                            <views:RibbonButton Icon="Popcorn" Text="{Binding ScopePrepareText}" Click="OnScopePrepare" IsVisible="{Binding ScopeCanPrepare}"
+                                                                ToolTip.Tip="{Binding ScopePrepareTip}" />
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
@@ -687,6 +696,8 @@
                                         <StackPanel Orientation="Horizontal">
                                             <views:RibbonButton Icon="MovieOpenPlayOutline" Text="Memories of this folder" Click="OnEntryMemories"
                                                                 ToolTip.Tip="The best photos and video moments of this folder, a few minutes of them, played one after another (a trip, a year). With Ctrl or Shift on the left, more folders go with it (two days of a trip)" />
+                                            <views:RibbonButton Icon="Popcorn" Text="{Binding ScopePrepareText}" Click="OnScopePrepare" IsVisible="{Binding ScopeCanPrepare}"
+                                                                ToolTip.Tip="{Binding ScopePrepareTip}" />
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>

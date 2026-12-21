@@ -23,6 +23,20 @@ public static class Proxy360
 
     public static string? Dir { get; set; }
 
+    /// <summary>
+    /// The videos of folders prepared for watching (Library.PreparedFolders): their copies stay beyond the limit, and
+    /// go only when the disk runs short of space.
+    /// </summary>
+    public static Func<IReadOnlySet<long>>? KeptIds { get; set; }
+
+    /// <summary>Space left free on the disk: below it the copies of prepared folders go too.</summary>
+    private const long KeepFree = 5L << 30;
+
+    /// <summary>The video of a copy, from its name ("{id}_{size}_{time}_e2.mp4").</summary>
+    private static long IdOf(FileInfo f) => long.TryParse(f.Name.Split('_')[0], out var id) ? id : 0;
+
+    private static bool Kept(FileInfo f, IReadOnlySet<long> kept) => kept.Contains(IdOf(f));
+
     private static string? PathOf(MediaItem item)
     {
         if (Dir == null || !File.Exists(item.FullPath)) return null;
@@ -60,6 +74,9 @@ public static class Proxy360
     /// <summary>A copy started or ended (made, stopped, failed): what the thumbnails say about it may have changed.</summary>
     public static event Action? Changed;
 
+    /// <summary>The copy is there (nothing is touched).</summary>
+    public static bool Has(MediaItem item) => PathOf(item) is { } exact && File.Exists(exact) || Made(item) != null;
+
     /// <summary>For the thumbnail's badge: null no copy yet, false being made now, true ready to play smoothly.</summary>
     public static bool? State(MediaItem item)
     {
@@ -68,8 +85,15 @@ public static class Proxy360
         lock (Running) return Running.ContainsKey(path) ? false : null;
     }
 
-    public static bool HasRoom => Dir == null || !Directory.Exists(Dir) ||
-        new DirectoryInfo(Dir).GetFiles("*.mp4").Sum(f => f.Length) < CacheLimit * 9 / 10;
+    public static bool HasRoom
+    {
+        get
+        {
+            if (Dir == null || !Directory.Exists(Dir)) return true;
+            var kept = KeptIds?.Invoke() ?? new HashSet<long>();
+            return new DirectoryInfo(Dir).GetFiles("*.mp4").Where(f => !Kept(f, kept)).Sum(f => f.Length) < CacheLimit * 9 / 10;
+        }
+    }
 
     /// <summary>How far the copy of this item is (0..1) and the time left, while it is being made.</summary>
     public static (double Done, TimeSpan? Left)? Progress(MediaItem item)
@@ -149,18 +173,36 @@ public static class Proxy360
         }
     }
 
-    private static void Trim()
+    /// <summary>Copies over the limit go (and copies of prepared folders, when the disk runs short).</summary>
+    public static void Trim()
     {
         if (Dir == null || !Directory.Exists(Dir)) return;
         // Copies of an earlier kind (both lenses side by side) are not played any more.
         foreach (var old in new DirectoryInfo(Dir).GetFiles("*.mp4").Where(f => !f.Name.EndsWith("_e2.mp4", StringComparison.Ordinal)))
             try { old.Delete(); } catch (IOException) { }
+        var kept = KeptIds?.Invoke() ?? new HashSet<long>();
+        var all = new DirectoryInfo(Dir).GetFiles("*.mp4").OrderByDescending(f => f.LastAccessTimeUtc).ToList();
         long total = 0;
-        foreach (var f in new DirectoryInfo(Dir).GetFiles("*.mp4").OrderByDescending(f => f.LastAccessTimeUtc))
+        foreach (var f in all.Where(f => !Kept(f, kept)))
         {
             total += f.Length;
             if (total <= CacheLimit) continue;
             try { f.Delete(); } catch (IOException) { }
+        }
+        // The disk runs short: the copies of prepared folders go too, the least recently played first.
+        long free;
+        try { free = new DriveInfo(Dir).AvailableFreeSpace; }
+        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return; }
+        foreach (var f in Enumerable.Reverse(all).Where(f => Kept(f, kept)))
+        {
+            if (free >= KeepFree) break;
+            try
+            {
+                var length = f.Length;
+                f.Delete();
+                free += length;
+            }
+            catch (IOException) { }
         }
     }
 }

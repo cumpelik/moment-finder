@@ -191,7 +191,7 @@ public sealed class Indexer : IDisposable
 
     /// <summary>The steps the user can hold back, so the others (or the cloud) get on sooner.</summary>
     public static readonly WorkStage[] Steps =
-        [WorkStage.Reading, WorkStage.Thumbnails, WorkStage.Search, WorkStage.People, WorkStage.Matching, WorkStage.Videos360];
+        [WorkStage.Reading, WorkStage.Prepare, WorkStage.Thumbnails, WorkStage.Search, WorkStage.People, WorkStage.Matching, WorkStage.Videos360];
 
     private readonly HashSet<WorkStage> _pausedSteps = [];
 
@@ -216,7 +216,7 @@ public sealed class Indexer : IDisposable
             try
             {
                 if (step == WorkStage.Reading) _scanCts?.Cancel();
-                if (step == WorkStage.Videos360) _proxyCts?.Cancel();
+                if (step is WorkStage.Videos360 or WorkStage.Prepare) _proxyCts?.Cancel();
             }
             catch (ObjectDisposedException)
             {
@@ -282,6 +282,7 @@ public sealed class Indexer : IDisposable
                         : "Everything is ready", 0, 0, _paused));
                     // Everything is analyzed: cloud files fetched for it may leave the cache.
                     Cloud.MediaFiles.TrimCache();
+                    Proxy360.Trim();
                     await _wake.WaitAsync(ct);
                 }
             }
@@ -337,7 +338,9 @@ public sealed class Indexer : IDisposable
         // A step the user held back is left out: the next one with work goes on meanwhile.
         var matching = !IsPaused(WorkStage.Matching);
         var wanted = matching && _identityWanted && DateTime.UtcNow - _lastIdentity > TimeSpan.FromSeconds(30);
-        if (!wanted && (!IsPaused(WorkStage.Thumbnails) && (TwinBatch() || await ThumbnailBatchAsync(ct)) ||
+        // What the user asked to be prepared for watching comes first: they want to watch it.
+        if (!wanted && (!IsPaused(WorkStage.Prepare) && await PrepareBatchAsync(ct) ||
+                        !IsPaused(WorkStage.Thumbnails) && (TwinBatch() || await ThumbnailBatchAsync(ct)) ||
                         !IsPaused(WorkStage.Search) && await AnalysisBatchAsync(ct) ||
                         !IsPaused(WorkStage.People) && await PeopleBatchAsync(ct)))
             return true;
@@ -383,6 +386,98 @@ public sealed class Indexer : IDisposable
         {
             return false;
         }
+    }
+
+    // ---- folders prepared for watching ----
+
+    /// <summary>The folders the user asked to be prepared for watching (set by the host).</summary>
+    public PreparedFolders? Prepared { get; set; }
+
+    /// <summary>Why preparing stands still (the disk is full), or empty.</summary>
+    public string PrepareProblem { get; private set; } = "";
+
+    private DateTime _prepareAgainAt;
+
+    /// <summary>
+    /// A few photos and videos of the prepared folders brought here (the next ones come while one is worked on): a 360
+    /// video gets its playing copy, and a video that has no people looked for yet gets them while it is here.
+    /// </summary>
+    private async Task<bool> PrepareBatchAsync(CancellationToken ct)
+    {
+        if (Prepared == null || DateTime.UtcNow < _prepareAgainAt) return false;
+        var waiting = Prepared.Waiting();
+        if (waiting.Count == 0)
+        {
+            PrepareProblem = "";
+            return false;
+        }
+        var states = Prepared.States();
+        var total = states.Sum(s => s.Total);
+        var done = total - waiting.Count;
+        var batch = waiting.Take(8).ToList();
+        var version = Prepared.Version;
+        using var ahead = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var fetched = FetchAhead(batch, _ => true, ahead.Token, hurry: true);
+        try
+        {
+            foreach (var (item, i) in batch.Select((item, i) => (item, i)))
+            {
+                // Paused, or the folders changed (one released): the next batch is made of what is wanted now.
+                if (_paused || IsPaused(WorkStage.Prepare) || Prepared.Version != version) break;
+                var what = item.IsVideo ? TheVideo(item) : $"the photo {item.RelPath}";
+                Report(new IndexerStatus(IndexerPhase.Analysis, "Preparing folders for watching, now " + what, done, total, false, WorkStage.Prepare));
+                await fetched[i];
+                try
+                {
+                    await Cloud.MediaFiles.LocalPathAsync(item, ct, hurry: true);
+                    if (PreparedFolders.PlaysFromCopy(item))
+                    {
+                        Report(new IndexerStatus(IndexerPhase.Analysis, $"Preparing folders for watching, now the light playing copy of {item.RelPath}",
+                            done, total, false, WorkStage.Prepare));
+                        using var copy = _proxyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        var made = await Proxy360.GetAsync(item, copy.Token);
+                        _proxyCts = null;
+                        if (made == null && !copy.IsCancellationRequested) Prepared.Failed(item.Id);
+                    }
+                    // Ready to be watched: counted now. Its people come too while it is here, so it does not come a second time for them.
+                    PrepareProblem = "";
+                    Report(new IndexerStatus(IndexerPhase.Analysis, "Preparing folders for watching", ++done, total, false, WorkStage.Prepare));
+                    if (item.IsVideo && _people != null && !IsPaused(WorkStage.People) && _repo.PeopleVersionOf(item.Id) < PeopleVersion)
+                    {
+                        Report(new IndexerStatus(IndexerPhase.Analysis, $"Preparing folders for watching: {item.RelPath} is ready, now its people while it is here",
+                            done, total, false, WorkStage.Prepare));
+                        await LookForPeopleAsync(item, ct);
+                    }
+                    continue;
+                }
+                catch (Cloud.NoRoomException e)
+                {
+                    // Tried again in a few minutes: space may be freed meanwhile.
+                    PrepareProblem = e.Message;
+                    _prepareAgainAt = DateTime.UtcNow.AddMinutes(5);
+                    return true;
+                }
+                catch (Exception e) when (e is Cloud.RcloneException or IOException)
+                {
+                    Prepared.Failed(item.Id);
+                }
+                Report(new IndexerStatus(IndexerPhase.Analysis, "Preparing folders for watching", ++done, total, false, WorkStage.Prepare));
+            }
+        }
+        finally
+        {
+            ahead.Cancel();
+            await Task.WhenAll(fetched);
+        }
+        LibraryChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Folders were prepared or released: the work on them starts (or stops) now.</summary>
+    public void PreparedChanged()
+    {
+        _prepareAgainAt = default;
+        _wake.Release();
     }
 
     /// <summary>The app makes light playing copies of 360 videos when everything else is done (not the command line).</summary>
@@ -675,9 +770,14 @@ public sealed class Indexer : IDisposable
         var stats = _repo.Stats(AnalysisVersion);
         var done = (int)stats.PeopleAnalyzed;
         // The cloud files of the batch come a few at once while the model looks at the ones before. One after another,
-        // a photo took seconds over its single connection and the model waited for each.
+        // a photo took seconds over its single connection and the model waited for each. A copy of a file that has its
+        // people already, or that comes earlier in the batch, gets them from it and does not come at all (a camera's
+        // folder kept twice in the cloud were 80 GB of videos downloaded and looked at a second time).
         using var ahead = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var fetched = FetchAhead(batch, _ => true, ahead.Token);
+        var seen = new HashSet<(string?, long)>();
+        var copies = batch.Where(i => !seen.Add((i.QuickHash, i.Size)) && i.QuickHash != null || _twins.HasPeopleTwin(i.Id, PeopleVersion))
+            .Select(i => i.Id).ToHashSet();
+        var fetched = FetchAhead(batch, i => !copies.Contains(i.Id), ahead.Token);
         try
         {
             for (var i = 0; i < batch.Count; i++)
@@ -712,7 +812,8 @@ public sealed class Indexer : IDisposable
     {
         try
         {
-            await _people!.AnalyzeAsync(item, ct);
+            // The same file elsewhere in the library was looked at already: its people are this one's.
+            if (!_twins.CopyPeople(item.Id, PeopleVersion)) await _people!.AnalyzeAsync(item, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException and not Cloud.NoRoomException)
         {
@@ -737,7 +838,7 @@ public sealed class Indexer : IDisposable
     /// The cloud files of a batch that the analysis reads whole, started coming (MediaFiles lets a few come at once):
     /// one task per item of the batch, done at once for those that need nothing.
     /// </summary>
-    private static List<Task> FetchAhead(List<MediaItem> batch, Func<MediaItem, bool> needsFile, CancellationToken ct)
+    private static List<Task> FetchAhead(List<MediaItem> batch, Func<MediaItem, bool> needsFile, CancellationToken ct, bool hurry = false)
     {
         // Not more than half the cache ahead: 24 videos of a 360 camera are 100 GB, and the cache would throw the
         // first ones out again before they were looked at.
@@ -745,19 +846,19 @@ public sealed class Indexer : IDisposable
         long coming = 0;
         return batch.Select(item => item.Remote == null || !needsFile(item) || (coming += item.Size) > room
             ? Task.CompletedTask
-            : FetchAheadAsync(item, ct)).ToList();
+            : FetchAheadAsync(item, ct, hurry)).ToList();
     }
 
     /// <summary>
     /// A cloud file brought to this computer before its analysis needs it (MediaFiles lets a few come at once). Never
     /// fails: a file that does not come is met again by the analysis, which then leaves it without people.
     /// </summary>
-    private static async Task FetchAheadAsync(MediaItem item, CancellationToken ct)
+    private static async Task FetchAheadAsync(MediaItem item, CancellationToken ct, bool hurry)
     {
         if (Cloud.MediaFiles.LocalNow(item) != null) return;
         try
         {
-            await Cloud.MediaFiles.LocalPathAsync(item, ct);
+            await Cloud.MediaFiles.LocalPathAsync(item, ct, hurry: hurry);
         }
         catch (Exception)
         {

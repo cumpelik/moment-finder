@@ -209,6 +209,20 @@ is not downloaded first (rclone serves the folder to the player on this computer
 decrypting on the way). A video without sound, such as a time-lapse, needs its first 15 seconds before it moves.
 360 videos are still downloaded whole (leveling them needs the whole file), and so is any video the player
 cannot read this way. Thumbnails of cloud videos are read from the stream too.
+For the search and the people a cloud video is downloaded once and looked at for both while it is here. The same
+file in two folders (a camera's folder kept twice) is looked at once: the copy gets its people from it and is not
+downloaded for them.
+
+## Prepared for watching
+
+Right click on a folder in the cloud (or its button on the Cloud folder tab), Prepare for watching: everything
+in it comes to this computer in the background, so an evening of watching does not wait for downloads. With Ctrl
+or Shift on the left, several folders go together. It says first how much that is and how much room the disk has.
+360 videos get their light playing copy, and their originals may go again; a video whose people were not looked
+for yet gets them while it is here. The folder shows a download mark while it comes and popcorn when it is all
+here; What is going on shows which file it is on. Prepared folders stay beyond the cache's limit until you
+release them (the same menu or button), or until the disk runs short of space, then the least recently used goes
+first. Preparing comes before the rest of the work on the pictures.
 
 ## Changing a folder that lives in the cloud
 

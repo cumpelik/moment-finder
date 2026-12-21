@@ -64,6 +64,16 @@ public sealed record SidebarEntry(SidebarKind Kind, long Id, string Name, string
     /// <summary>A source in a cloud shows a cloud instead of a folder.</summary>
     public MaterialIconKind? IconOverride { get; init; }
 
+    // ---- prepared for watching (Library.PreparedFolders) ----
+    /// <summary>A source in the cloud or a folder in it: it can be prepared for watching.</summary>
+    public bool IsCloud { get; init; }
+    public bool CanPrepare => Kind == SidebarKind.Source && IsCloud && !IsPrepared;
+    /// <summary>0 not prepared; 1 being prepared; 2 everything in it is here.</summary>
+    public int PrepareState { get; init; }
+    public bool IsPrepared => PrepareState > 0;
+    public MaterialIconKind PrepareIcon => PrepareState == 2 ? MaterialIconKind.Popcorn : MaterialIconKind.ProgressDownload;
+    public string PrepareTip { get; init; } = "";
+
     public MaterialIconKind Icon => IconOverride ?? Kind switch
     {
         SidebarKind.All => MaterialIconKind.ImageMultiple,
@@ -120,7 +130,7 @@ public sealed record SidebarEntry(SidebarKind Kind, long Id, string Name, string
     /// <summary>A person or a folder: its memories can be played (the page Memories opens for it).</summary>
     public bool CanMemories => Kind is SidebarKind.Person or SidebarKind.Source;
     public string MemoriesText => Kind == SidebarKind.Person ? $"Memories of {Name}" : "Memories of this folder";
-    public bool HasMenu => CanRename || CanRescan || CanRemove || HasCloudButton || CanUpload || CanMemories;
+    public bool HasMenu => CanRename || CanRescan || CanRemove || HasCloudButton || CanUpload || CanMemories || CanPrepare || IsPrepared;
     public string RemoveText => Kind switch
     {
         SidebarKind.Source => "Remove from the library (files stay)",

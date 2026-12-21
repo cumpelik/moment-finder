@@ -10,6 +10,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MomentFinder.App.ViewModels;
+using MomentFinder.Library;
 
 namespace MomentFinder.App.Views;
 
@@ -965,6 +966,35 @@ public partial class MainWindow : Window
         if (sender is not ContextMenu { DataContext: SidebarEntry entry } menu || _vm == null) return;
         if (menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.Tag as string == "memories") is { } item)
             item.Header = entry.Kind == SidebarKind.Source && _vm.ScopeFolders.Any(entry.SamePlace) ? "Memories of these folders" : entry.MemoriesText;
+        if (menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.Tag as string == "prepare") is { } prepare)
+            prepare.Header = _vm.PreparePlaces(entry).Count > 1 ? "Prepare these folders for watching..." : "Prepare for watching...";
+    }
+
+    /// <summary>
+    /// Everything in the folder (or the folders chosen together) brought to this computer in the background, so it
+    /// plays without waiting; asked first, with how much it is.
+    /// </summary>
+    private async void OnPrepare(object? sender, RoutedEventArgs e)
+    {
+        if (_vm == null || EntryOf(sender) is not { Kind: SidebarKind.Source } entry) return;
+        var places = _vm.PreparePlaces(entry);
+        if (places.Count == 0) return;
+        if (await Dialogs.ConfirmAsync(this, places.Count == 1 ? "Prepare for watching" : "Prepare these folders for watching", _vm.PrepareQuestion(places)))
+            _vm.Prepare(places);
+    }
+
+    private void OnRelease(object? sender, RoutedEventArgs e)
+    {
+        if (_vm == null || EntryOf(sender) is not { Kind: SidebarKind.Source } entry) return;
+        var places = _vm.PreparePlaces(entry);
+        _vm.Release(places.Count > 0 ? places : [new FolderRef(entry.Id, entry.Folder)]);
+    }
+
+    /// <summary>The ribbon's button: prepares the place shown (with the folders chosen with it), or releases it.</summary>
+    private void OnScopePrepare(object? sender, RoutedEventArgs e)
+    {
+        if (_vm?.ScopeIsPrepared == true) OnRelease(sender, e);
+        else OnPrepare(sender, e);
     }
 
     /// <summary>The memories of a person or a folder (the one right clicked, or the one chosen on the left): the page opens for it.</summary>

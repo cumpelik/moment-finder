@@ -19,6 +19,8 @@ public enum WorkStage
     /// <summary>Who is who: the whole library matched to the people the user named.</summary>
     Matching,
     Videos360,
+    /// <summary>Folders prepared for watching: their photos and videos brought here before they are played.</summary>
+    Prepare,
     CloudJobs,
     Backups,
     Sync,
@@ -164,6 +166,7 @@ internal sealed class StageRuns(ActivityLog log)
             WorkStage.Search => $"Learned what is in {what}, for the search",
             WorkStage.People => $"Looked for people in {what}",
             WorkStage.Matching => "Worked out who is who",
+            WorkStage.Prepare => $"Prepared {what} for watching",
             WorkStage.Videos360 => items == 1 ? "Prepared 1 360 video for smooth playing" : $"Prepared {items:N0} 360 videos for smooth playing",
             _ => stage.ToString(),
         };

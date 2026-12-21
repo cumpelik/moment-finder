@@ -22,6 +22,8 @@ public sealed class LibraryHost : IDisposable
     public BucketService Buckets { get; }
     public SearchService Search { get; }
     public Indexer Indexer { get; }
+    /// <summary>Folders of the cloud prepared for watching (brought here before they are played).</summary>
+    public PreparedFolders Prepared { get; }
     public ModelManager Models { get; }
     public PeopleRepository People { get; }
     public IdentityService Identity { get; }
@@ -74,6 +76,9 @@ public sealed class LibraryHost : IDisposable
         Jobs.LibraryChanged += Indexer.Wake;
         Jobs.ScanWanted += Indexer.RequestScan;
         Indexer.Busy = Jobs.IsBusy;
+        Prepared = new PreparedFolders(Db, Repo);
+        Indexer.Prepared = Prepared;
+        Prepared.Changed += Indexer.PreparedChanged;
         Sync = new MomentFinder.Sync.LibrarySync(Db, Cloud, Paths);
         Db.Facts.Recorded += Sync.Wake;
         Indexer.SharedContentBatch = Sync.Content.TakeAsync;

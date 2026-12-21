@@ -32,6 +32,15 @@ public static class MediaFiles
 
     public static bool IsLocal(MediaItem item) => item.Remote == null || IsCached(item);
 
+    /// <summary>The bytes are on this computer (fetched, or a twin in a local folder); nothing is touched or downloaded.</summary>
+    public static bool IsHere(MediaItem item) => IsLocal(item) || _localTwin?.Invoke(item) != null;
+
+    /// <summary>
+    /// Files of folders prepared for watching (Library.PreparedFolders): they stay beyond the cache's limit, and go
+    /// only when the disk runs short of space.
+    /// </summary>
+    public static Func<IReadOnlySet<string>>? KeptFiles { get; set; }
+
     private static bool IsCached(MediaItem item) =>
         new FileInfo(item.FullPath) is { Exists: true } fi && fi.Length == item.Size;
 
@@ -56,7 +65,7 @@ public static class MediaFiles
     /// for it (the viewer), so it does not wait for the downloads of the background analysis.
     /// </summary>
     public static async Task<string> LocalPathAsync(MediaItem item, CancellationToken ct, bool waited = false,
-        IProgress<Rclone.CopyProgress>? progress = null)
+        IProgress<Rclone.CopyProgress>? progress = null, bool hurry = false)
     {
         if (LocalNow(item) is { } here) return here;
         if (_rclone == null) throw new InvalidOperationException("Cloud access is not configured");
@@ -85,7 +94,8 @@ public static class MediaFiles
                     // not take the line from the viewer.
                     try
                     {
-                        await _rclone.DownloadAsync(item.Remote!, item.FullPath, progress, ct, waited ? 8 : 1);
+                        // Prepared for watching (hurry): a few connections, the user waits for it in the evening.
+                        await _rclone.DownloadAsync(item.Remote!, item.FullPath, progress, ct, waited ? 8 : hurry ? 4 : 1);
                     }
                     catch (RcloneException e) when (e.Message.Contains("not enough space on the disk", StringComparison.OrdinalIgnoreCase) ||
                                                     e.Message.Contains("no space left on device", StringComparison.OrdinalIgnoreCase))
@@ -120,7 +130,7 @@ public static class MediaFiles
     private static readonly Lock Trimming = new();
 
     /// <summary>Deletes the least recently used cached cloud files above the limit.</summary>
-    public static void TrimCache() => Trim(0);
+    public static void TrimCache() => Trim(0, release: true);
 
     /// <summary>
     /// Room for an item about to be fetched. Trimming only when the analysis had nothing left to do was not enough:
@@ -128,7 +138,9 @@ public static class MediaFiles
     /// </summary>
     private static void MakeRoom(MediaItem item, bool waited)
     {
-        var free = Trim(Math.Max(0, item.Size));
+        // Only somebody waiting for it takes the place of a prepared folder: the background waits instead (prepared
+        // folders would push each other out).
+        var free = Trim(Math.Max(0, item.Size), release: waited);
         // The viewer still gets its one file; the background stops with a clear reason instead of a full disk.
         if (!waited && free < Math.Max(0, item.Size) + KeepFree)
             throw NoRoom(item, free);
@@ -138,8 +150,12 @@ public static class MediaFiles
         new($"Not enough free disk space to fetch {item.RelPath} from the cloud ({Rclone.SizeText(Math.Max(0, free))} free). " +
             "Free some space on the disk; the analysis goes on then.");
 
-    /// <summary>Deletes the least recently used files until the cache and the disk have room for need bytes; the disk's free bytes then.</summary>
-    private static long Trim(long need)
+    /// <summary>
+    /// Deletes the least recently used files until the cache and the disk have room for need bytes; the disk's free
+    /// bytes then. The files of prepared folders do not count to the cache's limit; when the disk is still short they
+    /// go too (release), the least recently used first.
+    /// </summary>
+    private static long Trim(long need, bool release)
     {
         if (_cacheDir == null || !Directory.Exists(_cacheDir)) return long.MaxValue;
         lock (Trimming)
@@ -147,8 +163,10 @@ public static class MediaFiles
             var limit = (long)(CacheLimitGb * 1024 * 1024 * 1024);
             string[] busy;
             lock (Fetching) busy = [.. Fetching.Keys];
-            var files = new DirectoryInfo(_cacheDir).EnumerateFiles("*", SearchOption.AllDirectories)
+            var kept = KeptFiles?.Invoke() ?? new HashSet<string>();
+            var all = new DirectoryInfo(_cacheDir).EnumerateFiles("*", SearchOption.AllDirectories)
                 .OrderBy(f => f.LastWriteTimeUtc).ToList();
+            var files = all.Where(f => !kept.Contains(f.FullName)).ToList();
             var total = files.Sum(f => f.Length);
             var free = FreeSpace();
             foreach (var f in files)
@@ -165,6 +183,19 @@ public static class MediaFiles
                     f.Delete();
                     total -= length;
                     if (free != long.MaxValue) free += length;
+                }
+                catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            if (!release || free == long.MaxValue) return free;
+            foreach (var f in all.Where(f => kept.Contains(f.FullName)))
+            {
+                if (free - need >= KeepFree) break;
+                if (busy.Contains(f.FullName, StringComparer.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    var length = f.Length;
+                    f.Delete();
+                    free += length;
                 }
                 catch (IOException) { } catch (UnauthorizedAccessException) { }
             }

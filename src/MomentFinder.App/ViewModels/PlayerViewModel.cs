@@ -370,7 +370,8 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
                 return;
             }
             _streamed = null;
-            if (Cloud.MediaFiles.IsLocal(item))
+            // A 360 video plays from its light copy: with it here (a folder prepared for watching), the original is not needed.
+            if (Cloud.MediaFiles.IsLocal(item) || Is360 && Media.Proxy360.Ready(item) != null)
             {
                 _playingPath = Is360 ? Path360(item, item.FullPath, version) : item.FullPath;
                 _video.Play(_playingPath, TakeStart(entry));

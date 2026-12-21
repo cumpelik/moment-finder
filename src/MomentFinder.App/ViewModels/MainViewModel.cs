@@ -228,7 +228,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// worked out in the background, the sidebar shows the last ones and is built again when they change.
     /// </summary>
     private sealed record SidebarCounts(int Groups, long Suggestions, int Best, LibraryStats Stats, Dictionary<long, long> BySource,
-        List<Person> Persons, List<FolderCount> Folders, List<PendingFolder> Pending, bool HasSearch, bool HasPeople)
+        List<Person> Persons, List<FolderCount> Folders, List<PendingFolder> Pending, bool HasSearch, bool HasPeople, List<PreparedState> Prepared)
     {
         // Equal when the sidebar would look the same (the dictionaries and lists compared by content).
         public bool Same(SidebarCounts? other) => other != null && Groups == other.Groups && Suggestions == other.Suggestions &&
@@ -237,7 +237,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             BySource.All(kv => other.BySource.GetValueOrDefault(kv.Key, -1) == kv.Value) &&
             Persons.Select(p => (p.Id, p.Name, p.MediaCount)).SequenceEqual(other.Persons.Select(p => (p.Id, p.Name, p.MediaCount))) &&
             Folders.Select(f => (f.SourceId, f.Folder, f.Count)).SequenceEqual(other.Folders.Select(f => (f.SourceId, f.Folder, f.Count))) &&
-            HasSearch == other.HasSearch && HasPeople == other.HasPeople &&
+            HasSearch == other.HasSearch && HasPeople == other.HasPeople && Prepared.SequenceEqual(other.Prepared) &&
             Pending.Select(f => (f.SourceId, f.Folder, f.Listed, f.Thumbnails, f.Search, f.People))
                 .SequenceEqual(other.Pending.Select(f => (f.SourceId, f.Folder, f.Listed, f.Thumbnails, f.Search, f.People)));
     }
@@ -270,7 +270,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     _host.Repo.FolderCounts().OrderBy(f => f.SourceId).ThenBy(f => f.Folder, StringComparer.Ordinal).ToList(),
                     // What the analysis still has to do in each folder: its mark on the left.
                     _host.Repo.PendingFolders(Indexer.AnalysisVersion).OrderBy(f => f.SourceId).ThenBy(f => f.Folder, StringComparer.Ordinal).ToList(),
-                    _host.Indexer.HasSearch, _host.Indexer.HasPeople);
+                    _host.Indexer.HasSearch, _host.Indexer.HasPeople,
+                    // How far the folders prepared for watching are: their marks on the left.
+                    _host.Prepared.States());
             }
             catch (Exception e) when (e is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
             {
@@ -342,7 +344,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 entry = entry with { CloudTip = $"Being added to {outgoing.TargetName}: see it there. Nothing here is deleted." };
             var folders = away ? null : FolderTree(s.Id, entry.CanUpload);
             var open = folders is { Children.Count: > 0 } && _openFolders.Contains((s.Id, ""));
-            SidebarItems.Add(WithLeft(entry, folders) with { HasFolders = folders is { Children.Count: > 0 }, IsOpen = open });
+            SidebarItems.Add(WithPrepared(WithLeft(entry, folders)) with { HasFolders = folders is { Children.Count: > 0 }, IsOpen = open });
             if (open) AddFolders(folders!, entry, 1);
             // A clone is in the library from the start, at its place among the sources, with how far its copy is.
             if (mirror != null && _host.Cloud.MoveRequested(mirror.Id)) SidebarItems.Add(CloneEntry(s, mirror));
@@ -474,22 +476,40 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
     }
 
+    /// <summary>A folder prepared for watching (or one in it): a mark with how far it is, like the clock of the analysis.</summary>
+    private SidebarEntry WithPrepared(SidebarEntry entry)
+    {
+        if (!entry.IsCloud || _counts?.Prepared.FirstOrDefault(p => PreparedFolders.Inside(new FolderRef(entry.Id, entry.Folder), p.Place)) is not { } state)
+            return entry;
+        var tip = state.Done
+            ? state.Failed > 0
+                ? $"Prepared for watching: {state.Ready:N0} of {state.Total:N0} photos and videos are on this computer and play without waiting; {state.Failed:N0} could not be brought here."
+                : $"Prepared for watching: all {state.Total:N0} photos and videos are on this computer and play without waiting."
+            : $"Being prepared for watching: {state.Ready:N0} of {state.Total:N0} photos and videos are here, about {Cloud.Rclone.SizeText(state.BytesLeft)} still to come. What is going on (on the left) shows it.";
+        return entry with
+        {
+            PrepareState = state.Done ? 2 : 1,
+            PrepareTip = tip + "\nIt stays here until you release it (right click), or until the disk runs short of space.",
+        };
+    }
+
     /// <summary>The open folders of a source under it, each folder's own open folders under it.</summary>
     private void AddFolders(FolderNode parent, SidebarEntry source, int depth)
     {
         foreach (var (name, node) in parent.Children)
         {
             var open = node.Children.Count > 0 && _openFolders.Contains((source.Id, node.Path));
-            SidebarItems.Add(WithLeft(new SidebarEntry(SidebarKind.Source, source.Id, name, node.Total.ToString("N0", CultureInfo.CurrentCulture),
+            SidebarItems.Add(WithPrepared(WithLeft(new SidebarEntry(SidebarKind.Source, source.Id, name, node.Total.ToString("N0", CultureInfo.CurrentCulture),
                 $"{source.Name} / {node.Path.Replace("/", " / ")}")
             {
+                IsCloud = source.IsCloud,
                 Folder = node.Path,
                 Depth = depth,
                 HasFolders = node.Children.Count > 0,
                 IsOpen = open,
                 CanUpload = source.CanUpload,
                 IconOverride = source.CanUpload || source.IconOverride != null ? MaterialIconKind.FolderOutline : null,
-            }, node));
+            }, node)));
             if (open) AddFolders(node, source, depth + 1);
         }
     }
@@ -594,6 +614,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             IsLocked = locked,
             IsTurnedOff = s.Protected && !locked,
             CanUpload = _changeable.Contains(s.Id),
+            IsCloud = s.Kind == SourceKinds.Cloud,
         };
         if (s.Kind == SourceKinds.Cloud)
             return s.ReadOnly
@@ -781,6 +802,61 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             .ToList();
     }
 
+    // ---- folders prepared for watching ----
+
+    /// <summary>
+    /// The folders a Prepare button is about: all the ones chosen together when the entry is one of them (as Memories),
+    /// otherwise the entry; only those in the cloud (a folder on this computer is here already).
+    /// </summary>
+    public List<FolderRef> PreparePlaces(SidebarEntry entry) =>
+        (entry.Kind == SidebarKind.Source && ScopeFolders.Any(entry.SamePlace) ? ScopeFolderRefs() : [new FolderRef(entry.Id, entry.Folder)])
+        .Where(f => _sources.FirstOrDefault(s => s.Id == f.SourceId)?.Kind == SourceKinds.Cloud).ToList();
+
+    /// <summary>What preparing these folders means: how much, and how much room the disk has for it.</summary>
+    public string PrepareQuestion(IReadOnlyList<FolderRef> places)
+    {
+        var (count, bytes) = _host.Prepared.Size(places);
+        long free;
+        try { free = new DriveInfo(Path.GetFullPath(_host.Paths.CacheDir)).AvailableFreeSpace; }
+        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { free = -1; }
+        var what = places.Count == 1 ? "This folder" : $"These {places.Count} folders";
+        var text = $"{what}: {count:N0} photos and videos, about {Cloud.Rclone.SizeText(bytes)} to download" +
+                   (free >= 0 ? $" ({Cloud.Rclone.SizeText(free)} free on the disk)." : ".");
+        if (free >= 0 && bytes + (5L << 30) > free)
+            text += " That is more than the disk has room for: what does not fit waits until space is freed.";
+        return text + "\n\nEverything comes to this computer in the background (360 videos get their light copy for smooth playing), " +
+               "so it then plays without waiting. It stays here until you release it, or until the disk runs short of space.";
+    }
+
+    public void Prepare(IReadOnlyList<FolderRef> places)
+    {
+        _host.Prepared.Add(places);
+        RebuildSidebar();
+        OnPreparedChanged();
+    }
+
+    public void Release(IReadOnlyList<FolderRef> places)
+    {
+        _host.Prepared.Release(places);
+        RebuildSidebar();
+        OnPreparedChanged();
+    }
+
+    /// <summary>The place shown on the left can be prepared (a cloud folder), or is prepared already: the ribbon's button.</summary>
+    public bool ScopeCanPrepare => CurrentScope is { Kind: SidebarKind.Source, IsCloud: true };
+    public bool ScopeIsPrepared => CurrentScope is { Kind: SidebarKind.Source } s && _host.Prepared.Covers(new FolderRef(s.Id, s.Folder));
+    public string ScopePrepareText => ScopeIsPrepared ? "Release prepared copy" : "Prepare for watching";
+    public string ScopePrepareTip => ScopeIsPrepared
+        ? "It stops being kept on this computer: the space goes back to the disk as the cache needs it. Prepare it again any time."
+        : "Brings everything in it to this computer in the background (360 videos get their light copy), so in the evening it plays without waiting. " +
+          "With Ctrl or Shift on the left, more folders go with it.";
+
+    private void OnPreparedChanged()
+    {
+        foreach (var name in (string[])[nameof(ScopeCanPrepare), nameof(ScopeIsPrepared), nameof(ScopePrepareText), nameof(ScopePrepareTip)])
+            OnPropertyChanged(name);
+    }
+
     public SidebarEntry? CurrentScope => _scope;
     public bool IsBucketScope => CurrentScope?.Kind == SidebarKind.Bucket;
 
@@ -837,7 +913,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // Said whenever another place is chosen on the left, or the same one is made again (read-only turned on).
             case nameof(IsCloudScope):
                 foreach (var name in (string[])[nameof(CurrentScope), nameof(IsFolderTab), nameof(IsCloudFolderTab), nameof(IsFoldersTab), nameof(ScopeTabTitle),
-                             nameof(HasScopeTab), nameof(NotThisPersonText)])
+                             nameof(HasScopeTab), nameof(NotThisPersonText), nameof(ScopeCanPrepare), nameof(ScopeIsPrepared), nameof(ScopePrepareText),
+                             nameof(ScopePrepareTip)])
                     base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(name));
                 break;
         }

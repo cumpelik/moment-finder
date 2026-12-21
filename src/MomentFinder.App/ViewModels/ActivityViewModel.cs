@@ -57,6 +57,7 @@ public sealed partial class ActivityViewModel : ObservableObject
     private readonly DispatcherTimer _tick;
     private readonly WorkRow _shared = new(WorkStage.Shared, MaterialIconKind.AccountMultipleOutline, "Taking what the other computers made", false);
     private readonly WorkRow _reading = new(WorkStage.Reading, MaterialIconKind.FolderSearchOutline, "Reading the folders", true);
+    private readonly WorkRow _prepare = new(WorkStage.Prepare, MaterialIconKind.Popcorn, "Preparing folders for watching", true);
     private readonly WorkRow _thumbs = new(WorkStage.Thumbnails, MaterialIconKind.ImageMultipleOutline, "Making thumbnails", true);
     private readonly WorkRow _search = new(WorkStage.Search, MaterialIconKind.TextSearch, "Learning what is in the pictures, for the search", true);
     private readonly WorkRow _people = new(WorkStage.People, MaterialIconKind.AccountSearchOutline, "Looking for people in the pictures", true);
@@ -216,6 +217,8 @@ public sealed partial class ActivityViewModel : ObservableObject
                 var pending = _host.Repo.Pending(Indexer.AnalysisVersion);
                 // Only while the list is open: it is shown nowhere else.
                 var folders = _watching ? _host.Repo.PendingFolders(Indexer.AnalysisVersion) : new List<PendingFolder>();
+                _prepared = _host.Prepared.States();
+                _sourceNames = _host.Repo.ListSources().ToDictionary(s => s.Id, s => s.Name);
                 var rates = Indexer.Steps.ToDictionary(s => s, _host.Activity.SecondsPerItem);
                 var mirrors = _host.Cloud.Mirrors();
                 var gone = mirrors.Sum(m => m.Gone);
@@ -270,6 +273,27 @@ public sealed partial class ActivityViewModel : ObservableObject
     private static string Items(long n) => n == 1 ? "1 photo or video waits" : $"{n:N0} photos and videos wait";
 
     /// <summary>About how long the waiting items take, from how long they took the last times (nothing when not known yet).</summary>
+    /// <summary>How far the folders prepared for watching are (read with the counts).</summary>
+    private List<PreparedState> _prepared = [];
+    private Dictionary<long, string> _sourceNames = [];
+
+    private string PlaceOf(FolderRef f)
+    {
+        var source = _sourceNames.GetValueOrDefault(f.SourceId, "");
+        return f.Folder.Length == 0 ? source : $"{source} / {f.Folder.Replace("/", " / ")}";
+    }
+
+    /// <summary>What the folders prepared for watching still wait for, and why it stands still if it does.</summary>
+    private string PrepareWaits()
+    {
+        var left = _prepared.Where(s => !s.Done).ToList();
+        if (left.Count == 0) return "";
+        var count = left.Sum(s => s.Total - s.Ready - s.Failed);
+        var text = $"{count:N0} photos and videos of {(left.Count == 1 ? "1 folder" : $"{left.Count} folders")} wait, " +
+                   $"about {Cloud.Rclone.SizeText(left.Sum(s => s.BytesLeft))} to download.";
+        return _host.Indexer.PrepareProblem is { Length: > 0 } problem ? $"{problem} {text}" : text;
+    }
+
     private string About(WorkStage stage, long n) =>
         _rates.GetValueOrDefault(stage) is { } perItem && n > 0 ? $", about {Format.Span(TimeSpan.FromSeconds(perItem * n))}" : "";
 
@@ -287,7 +311,7 @@ public sealed partial class ActivityViewModel : ObservableObject
     {
         var indexer = _host.Indexer;
         var current = _status.Phase == IndexerPhase.Idle ? WorkStage.None : _status.Stage;
-        foreach (var row in new[] { _reading, _thumbs, _search, _people, _matching, _videos360 })
+        foreach (var row in new[] { _reading, _prepare, _thumbs, _search, _people, _matching, _videos360 })
             row.Paused = indexer.Paused || indexer.IsPaused(row.Stage);
         _jobs.Paused = _host.Jobs.Paused;
         _backups.Paused = _host.Mirrors.Paused;
@@ -325,7 +349,7 @@ public sealed partial class ActivityViewModel : ObservableObject
 
         var p = _pending;
         if (current == WorkStage.Shared) Running(_shared);
-        foreach (var row in new[] { _reading, _thumbs, _search, _people, _matching, _videos360 })
+        foreach (var row in new[] { _reading, _prepare, _thumbs, _search, _people, _matching, _videos360 })
         {
             // Where its photos and videos are, also while it runs: a long step shows where it still has to go.
             row.ShowFolders(row.Stage switch
@@ -334,11 +358,15 @@ public sealed partial class ActivityViewModel : ObservableObject
                 WorkStage.Thumbnails when p is { Thumbnails: > 0 } => Where(f => f.Thumbnails),
                 WorkStage.Search when indexer.HasSearch && p is { Search: > 0 } => Where(f => f.Search),
                 WorkStage.People when indexer.HasPeople && p is { People: > 0 } => Where(f => f.People),
+                WorkStage.Prepare => _prepared.Where(s => !s.Done).Select(s => new FolderLine(PlaceOf(s.Place),
+                    $"{s.Total - s.Ready - s.Failed:N0}  ·  {Cloud.Rclone.SizeText(s.BytesLeft)}")).ToList(),
                 _ => [],
             });
             if (current == row.Stage && !row.Paused)
             {
                 Running(row);
+                // Standing still for want of space says so.
+                if (row == _prepare && indexer.PrepareProblem.Length > 0) row.Attention = true;
                 continue;
             }
             var waits = row.Stage switch
@@ -349,11 +377,13 @@ public sealed partial class ActivityViewModel : ObservableObject
                 WorkStage.Search => indexer.HasSearch && p is { Search: > 0 } ? Items(p.Search) + About(row.Stage, p.Search) + "." : "",
                 WorkStage.People => indexer.HasPeople && p is { People: > 0 } ? Items(p.People) + About(row.Stage, p.People) + "." : "",
                 WorkStage.Matching => indexer.MatchingWaits ? "Once the people are looked for, all the photos are matched to the names." : "",
+                WorkStage.Prepare => PrepareWaits(),
                 _ => "",
             };
             // A paused step with nothing to do holds nothing back: it shows again when work comes for it. The 360
             // copies are not counted ahead, so once paused they stay in sight with their Continue.
-            if (waits.Length > 0 || row.Stage == WorkStage.Videos360 && indexer.IsPaused(row.Stage)) Waiting(row, waits);
+            if (waits.Length > 0 || row.Stage == WorkStage.Videos360 && indexer.IsPaused(row.Stage))
+                Waiting(row, waits, row == _prepare && indexer.PrepareProblem.Length > 0);
         }
 
         // The cloud's work goes beside the pictures'.

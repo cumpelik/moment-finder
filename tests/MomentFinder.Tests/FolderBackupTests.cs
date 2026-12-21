@@ -206,6 +206,43 @@ public class FolderBackupTests
     }
 
     [Fact]
+    public async Task ACopyGetsItsPeopleFromTheFileLookedAtAlready()
+    {
+        using var lib = new TestLibrary();
+        lib.AddPhoto("a.jpg");
+        var source = lib.AddSource();
+        await lib.ScanAsync(source);
+        var cloud = lib.Repo.AddSource(SourceKinds.Cloud, Path.Combine(lib.Root, "cache"), "Store", "nowhere:bucket/photos");
+        using (var c = lib.Db.Open())
+            c.Execute("""
+                INSERT INTO media(source_id, rel_path, kind, size, mtime, quick_hash, taken_at, thumb_state)
+                SELECT @cloud, rel_path, kind, size, mtime, quick_hash, taken_at, 1 FROM media WHERE source_id=@local
+                """, new { cloud = cloud.Id, local = source.Id });
+        var here = lib.Repo.Query(new MediaFilter { SourceId = source.Id }).Single();
+        var inCloud = lib.Repo.Query(new MediaFilter { SourceId = cloud.Id }).Single();
+        var people = new PeopleRepository(lib.Db);
+        var twins = new AnalysisTwin(lib.Paths, lib.Db);
+
+        // Nobody looked at either yet: the copy has nothing to take.
+        Assert.False(twins.HasPeopleTwin(inCloud.Id, Indexer.PeopleVersion));
+        var face = people.ReplaceDetections(here.Id,
+            [new NewDetection(Analysis.DetectionKind.Face, 0, 0.1f, 0.1f, 0.2f, 0.2f, 0.9f, 0.9f, new float[16], null, null)])[0];
+        var eva = people.CreatePerson("Eva");
+        people.Confirm([face], eva.Id);
+        lib.Repo.SetPeopleVersion(here.Id, Indexer.PeopleVersion);
+
+        // The one here was looked at: the one in the cloud gets its people without being downloaded.
+        Assert.True(twins.HasPeopleTwin(inCloud.Id, Indexer.PeopleVersion));
+        Assert.True(twins.CopyPeople(inCloud.Id, Indexer.PeopleVersion));
+        Assert.Equal(Indexer.PeopleVersion, lib.Repo.PeopleVersionOf(inCloud.Id));
+        Assert.Equal(eva.Id, people.DetectionsOfMedia(inCloud.Id).Single().PersonId);
+
+        // Turned differently, the picture is another one for the people: not taken from the twin.
+        using (var c = lib.Db.Open()) c.Execute("UPDATE media SET rotation=90, people_version=0 WHERE id=@id", new { id = inCloud.Id });
+        Assert.False(twins.HasPeopleTwin(inCloud.Id, Indexer.PeopleVersion));
+    }
+
+    [Fact]
     public async Task MovedToTheCloudKeepsEverything()
     {
         Assert.SkipUnless(Rclone.IsAvailable, "rclone is not installed");

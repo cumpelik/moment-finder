@@ -1,4 +1,5 @@
 using Dapper;
+using Microsoft.Data.Sqlite;
 using MomentFinder.Data;
 using MomentFinder.Vectors;
 
@@ -79,40 +80,7 @@ public sealed class AnalysisTwin
         var people = 0;
         if (twin.PeopleVersion > 0)
         {
-            using var tx = c.BeginTransaction();
-            c.Execute("DELETE FROM detection WHERE media_id=@id; DELETE FROM track_box WHERE media_id=@id;", new { id }, tx);
-            var newIds = new Dictionary<long, long>();
-            var detections = c.Query<(long Id, long? LinkedId)>("SELECT id, linked_id FROM detection WHERE media_id=@twinId ORDER BY id",
-                new { twinId }, tx).ToList();
-            foreach (var (old, _) in detections)
-            {
-                newIds[old] = c.ExecuteScalar<long>("""
-                    INSERT INTO detection(media_id, time_ms, kind, x, y, w, h, score, quality, track, linked_id, embedding, cluster,
-                                          person_id, assign_source, confidence, confirmed, suggest_person_id, suggest_score)
-                    SELECT @id, time_ms, kind, x, y, w, h, score, quality, track, linked_id, embedding, cluster,
-                           person_id, assign_source, confidence, confirmed, suggest_person_id, suggest_score
-                    FROM detection WHERE id=@old RETURNING id
-                    """, new { id, old }, tx);
-            }
-            foreach (var (old, linked) in detections)
-            {
-                var now = newIds[old];
-                // A face and its body point at each other: the copies at the copies.
-                if (linked is { } l)
-                    c.Execute("UPDATE detection SET linked_id=@to WHERE id=@now", new { now, to = newIds.TryGetValue(l, out var n) ? n : (long?)null }, tx);
-                c.Execute("INSERT OR IGNORE INTO rejection(detection_id, person_id) SELECT @now, person_id FROM rejection WHERE detection_id=@old",
-                    new { now, old }, tx);
-            }
-            c.Execute("INSERT INTO track_box(media_id, track, time_ms, x, y, w, h) SELECT @id, track, time_ms, x, y, w, h FROM track_box WHERE media_id=@twinId",
-                new { id, twinId }, tx);
-            tx.Commit();
-            foreach (var (old, now) in newIds)
-            {
-                var crop = _paths.PeopleCropPath(old);
-                if (!File.Exists(crop)) continue;
-                Directory.CreateDirectory(Path.GetDirectoryName(_paths.PeopleCropPath(now))!);
-                File.Copy(crop, _paths.PeopleCropPath(now), true);
-            }
+            CopyDetections(c, id, twinId);
             people = twin.PeopleVersion;
         }
 
@@ -120,6 +88,72 @@ public sealed class AnalysisTwin
             new { id, analysis, people, twin.EventId });
         CopyProxy360(twinId, id);
         return true;
+    }
+
+    /// <summary>
+    /// The people of an item that waits for them, from a twin whose people were looked for already (same content,
+    /// turned the same way): the file is not brought from the cloud and looked at a second time. False without one.
+    /// </summary>
+    public bool CopyPeople(long id, int peopleVersion)
+    {
+        using var c = _db.Open();
+        if (PeopleTwin(c, id, peopleVersion) is not { } twin) return false;
+        CopyDetections(c, id, twin);
+        c.Execute("UPDATE media SET people_version=(SELECT people_version FROM media WHERE id=@twin) WHERE id=@id", new { id, twin });
+        return true;
+    }
+
+    /// <summary>A twin has its people already: the item gets them from it (CopyPeople), its file is not needed for them.</summary>
+    public bool HasPeopleTwin(long id, int peopleVersion)
+    {
+        using var c = _db.Open();
+        return PeopleTwin(c, id, peopleVersion) != null;
+    }
+
+    private static long? PeopleTwin(SqliteConnection c, long id, int peopleVersion) =>
+        c.ExecuteScalar<long?>("""
+            SELECT t.id FROM media m JOIN media t ON t.quick_hash=m.quick_hash AND t.size=m.size AND t.id<>m.id
+            WHERE m.id=@id AND t.missing=0 AND t.people_version>=@peopleVersion AND t.rotation=m.rotation
+            ORDER BY t.id LIMIT 1
+            """, new { id, peopleVersion });
+
+    /// <summary>The twin's detections, their tracks, rejections and crops, as the item's own (what it had is replaced).</summary>
+    private void CopyDetections(SqliteConnection c, long id, long twinId)
+    {
+        using var tx = c.BeginTransaction();
+        c.Execute("DELETE FROM detection WHERE media_id=@id; DELETE FROM track_box WHERE media_id=@id;", new { id }, tx);
+        var newIds = new Dictionary<long, long>();
+        var detections = c.Query<(long Id, long? LinkedId)>("SELECT id, linked_id FROM detection WHERE media_id=@twinId ORDER BY id",
+            new { twinId }, tx).ToList();
+        foreach (var (old, _) in detections)
+        {
+            newIds[old] = c.ExecuteScalar<long>("""
+                INSERT INTO detection(media_id, time_ms, kind, x, y, w, h, score, quality, track, linked_id, embedding, cluster,
+                                      person_id, assign_source, confidence, confirmed, suggest_person_id, suggest_score)
+                SELECT @id, time_ms, kind, x, y, w, h, score, quality, track, linked_id, embedding, cluster,
+                       person_id, assign_source, confidence, confirmed, suggest_person_id, suggest_score
+                FROM detection WHERE id=@old RETURNING id
+                """, new { id, old }, tx);
+        }
+        foreach (var (old, linked) in detections)
+        {
+            var now = newIds[old];
+            // A face and its body point at each other: the copies at the copies.
+            if (linked is { } l)
+                c.Execute("UPDATE detection SET linked_id=@to WHERE id=@now", new { now, to = newIds.TryGetValue(l, out var n) ? n : (long?)null }, tx);
+            c.Execute("INSERT OR IGNORE INTO rejection(detection_id, person_id) SELECT @now, person_id FROM rejection WHERE detection_id=@old",
+                new { now, old }, tx);
+        }
+        c.Execute("INSERT INTO track_box(media_id, track, time_ms, x, y, w, h) SELECT @id, track, time_ms, x, y, w, h FROM track_box WHERE media_id=@twinId",
+            new { id, twinId }, tx);
+        tx.Commit();
+        foreach (var (old, now) in newIds)
+        {
+            var crop = _paths.PeopleCropPath(old);
+            if (!File.Exists(crop)) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(_paths.PeopleCropPath(now))!);
+            File.Copy(crop, _paths.PeopleCropPath(now), true);
+        }
     }
 
     /// <summary>The playing copy of a 360 video is named after the item; the twin's serves this one as well.</summary>
