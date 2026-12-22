@@ -211,7 +211,7 @@ public sealed class FactApplier
 
     /// <summary>
     /// Who is (not) on each face and figure of a photo, by what anybody said of it: for each person the latest word
-    /// counts, and of the persons it is "yes" for, the latest. A word taken back (no value, see GroupAnswers) is the
+    /// counts, and of the persons it is "yes" for, the latest. A word taken back (no value) is the
     /// latest word too: the name it gave goes. A detection nobody said anything of is left alone (its confirmation
     /// may have been carried over by a track or the look, see ReplaceDetections).
     /// </summary>
