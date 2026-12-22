@@ -1216,9 +1216,9 @@
                                                 <Image Source="{Binding Image}" Width="140" Height="140" Stretch="UniformToFill" />
                                             </Button>
                                             <Grid ColumnDefinitions="*,Auto,Auto">
-                                                <TextBlock Text="{Binding Caption}" Classes="muted small" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding Caption}" Classes="muted small" VerticalAlignment="Center" TextWrapping="Wrap" />
                                                 <Button Grid.Column="1" Classes="icon" Click="OnShowClusterPhotos"
-                                                        ToolTip.Tip="See the whole photos (with the boxes): when the face alone is too small to tell">
+                                                        ToolTip.Tip="See the whole photos and videos (with the boxes): when the face alone is too small to tell">
                                                     <mi:MaterialIcon Kind="ImageMultipleOutline" />
                                                 </Button>
                                                 <Button Grid.Column="2" Classes="icon" Click="OnIgnoreCluster"

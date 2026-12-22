@@ -273,6 +273,23 @@ public static class FFmpeg
         return result;
     }
 
+    /// <summary>
+    /// Both lenses of a dual fisheye video at one moment, side by side (lensSize each), as JPEG. Read from an address
+    /// (the cloud gate) it takes a few requests around that moment, not the whole video.
+    /// </summary>
+    public static async Task<bool> ExtractDualStillAsync(string file, double atSeconds, string outJpeg, int lensSize, CancellationToken ct = default)
+    {
+        if (FfmpegPath.Value is not { } ffmpeg) return false;
+        Directory.CreateDirectory(Path.GetDirectoryName(outJpeg)!);
+        var (code, _, _) = await RunAsync(ffmpeg,
+        [
+            "-v", "error", "-y", "-ss", atSeconds.ToString("0.###", CultureInfo.InvariantCulture), "-i", file,
+            "-filter_complex", $"[0:v:0]scale={lensSize}:{lensSize}[a];[0:v:1]scale={lensSize}:{lensSize}[b];[a][b]hstack",
+            "-frames:v", "1", "-q:v", "2", outJpeg,
+        ], ct);
+        return code == 0 && File.Exists(outJpeg);
+    }
+
     /// <summary>Frames a second of the first video stream (25 when it cannot be read).</summary>
     public static async Task<double> FrameRateAsync(string file, CancellationToken ct = default)
     {

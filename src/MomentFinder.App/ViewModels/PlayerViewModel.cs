@@ -12,7 +12,11 @@ using MomentFinder.Media;
 namespace MomentFinder.App.ViewModels;
 
 /// <summary>An item to show; for a video found by a description, the part that matches.</summary>
-public sealed record PlaylistEntry(MediaItem Item, int StartMs, IReadOnlyList<(int StartMs, int EndMs)>? MatchMoments = null);
+public sealed record PlaylistEntry(MediaItem Item, int StartMs, IReadOnlyList<(int StartMs, int EndMs)>? MatchMoments = null)
+{
+    /// <summary>See TileViewModel.LookAt.</summary>
+    public long? LookAt { get; init; }
+}
 
 /// <summary>The viewer's items, each made when it is reached: the panel over a whole library is millions of them.</summary>
 public sealed class Playlist(IReadOnlyList<TileViewModel> tiles, Func<TileViewModel, PlaylistEntry> make) : IReadOnlyList<PlaylistEntry>
@@ -306,10 +310,12 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         Is360 = Media.Fisheye360.IsDualFisheye(item.FullPath);
         Rotation = Is360 ? 0 : item.Rotation;
         Preparing360 = false;
+        StopStill360();
         if (Is360)
         {
             View.Model = Media.Fisheye360.ModelOf(item.FullPath);
             _ = FitSeamAsync(item.FullPath, version);
+            LookAtPerson(entry);
         }
         Title = item.FileName;
         Detail = $"{item.Taken:d. M. yyyy H:mm}" + (item.Camera is { } c ? $"  ·  {c}" : "");
@@ -385,7 +391,9 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
                 _positionTimer.Stop();
                 // Its thumbnail meanwhile, not a black window.
                 if (!Is360) ShowThumbnail(item);
-                _ = PlayFromCloudAsync(entry, version);
+                // A 360 video has gigabytes: the moment as a still picture first, playing it is the user's choice.
+                if (Is360 && Cloud.MediaFiles.LocalNow(item) == null) _ = Show360StillAsync(entry, version);
+                else _ = PlayFromCloudAsync(entry, version);
             }
         }
         else
@@ -1282,6 +1290,11 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void TogglePlay()
     {
+        if (Still360)
+        {
+            PlayStill360();
+            return;
+        }
         if (IsVideo && _video != null)
         {
             _video.TogglePause();

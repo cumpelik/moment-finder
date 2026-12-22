@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using ImageMagick;
 using ImageMagick.Formats;
 
@@ -48,8 +49,8 @@ public sealed class RgbImage
         return new RgbImage(data, w, h);
     }
 
-    /// <summary>Bilinear sample of channel c at (x, y); outside the image the border pixel.</summary>
-    public float Sample(float x, float y, int c)
+    /// <summary>Bilinear sample of the three channels at (x, y), the neighbours looked up once; outside the image the border pixel.</summary>
+    public (float R, float G, float B) SampleRgb(float x, float y)
     {
         x = Math.Clamp(x, 0, Width - 1);
         y = Math.Clamp(y, 0, Height - 1);
@@ -59,11 +60,39 @@ public sealed class RgbImage
         var y1 = Math.Min(y0 + 1, Height - 1);
         var fx = x - x0;
         var fy = y - y0;
-        var a = Data[(y0 * Width + x0) * 3 + c];
-        var b = Data[(y0 * Width + x1) * 3 + c];
-        var d = Data[(y1 * Width + x0) * 3 + c];
-        var e = Data[(y1 * Width + x1) * 3 + c];
-        return (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + e * fx) * fy;
+        var p00 = (y0 * Width + x0) * 3;
+        var p01 = (y0 * Width + x1) * 3;
+        var p10 = (y1 * Width + x0) * 3;
+        var p11 = (y1 * Width + x1) * 3;
+        var data = Data;
+        return (Mix(data[p00], data[p01], data[p10], data[p11], fx, fy),
+            Mix(data[p00 + 1], data[p01 + 1], data[p10 + 1], data[p11 + 1], fx, fy),
+            Mix(data[p00 + 2], data[p01 + 2], data[p10 + 2], data[p11 + 2], fx, fy));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float Mix(byte a, byte b, byte d, byte e, float fx, float fy) =>
+        (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + e * fx) * fy;
+
+    /// <summary>The pixel at o of data: the bilinear sample at (x, y), rounded.</summary>
+    private void Put(byte[] data, int o, float x, float y)
+    {
+        var (r, g, b) = SampleRgb(x, y);
+        data[o] = (byte)Math.Clamp(r + 0.5f, 0, 255);
+        data[o + 1] = (byte)Math.Clamp(g + 0.5f, 0, 255);
+        data[o + 2] = (byte)Math.Clamp(b + 0.5f, 0, 255);
+    }
+
+    /// <summary>
+    /// The rows of a large picture (the 640 square of a detector) on all cores at once, a small one (a face) here.
+    /// One pixel after another on one core, the detectors' squares were a good part of the time the graphics card waited.
+    /// </summary>
+    private static void ForRows(int width, int height, Action<int> row)
+    {
+        if (width * height >= 1 << 16) Parallel.For(0, height, row);
+        else
+            for (var j = 0; j < height; j++)
+                row(j);
     }
 
     /// <summary>The region (pixels, may reach outside) resized to width x height, bilinear.</summary>
@@ -72,10 +101,11 @@ public sealed class RgbImage
         var data = new byte[width * height * 3];
         var sx = w / width;
         var sy = h / height;
-        for (var j = 0; j < height; j++)
-        for (var i = 0; i < width; i++)
-        for (var c = 0; c < 3; c++)
-            data[(j * width + i) * 3 + c] = (byte)Math.Clamp(Sample(x + (i + 0.5f) * sx - 0.5f, y + (j + 0.5f) * sy - 0.5f, c) + 0.5f, 0, 255);
+        ForRows(width, height, j =>
+        {
+            for (var i = 0; i < width; i++)
+                Put(data, (j * width + i) * 3, x + (i + 0.5f) * sx - 0.5f, y + (j + 0.5f) * sy - 0.5f);
+        });
         return new RgbImage(data, width, height);
     }
 
@@ -86,14 +116,11 @@ public sealed class RgbImage
     public RgbImage Warp(int width, int height, float a, float b, float tx, float c, float d, float ty)
     {
         var data = new byte[width * height * 3];
-        for (var v = 0; v < height; v++)
-        for (var u = 0; u < width; u++)
+        ForRows(width, height, v =>
         {
-            var x = a * u + b * v + tx;
-            var y = c * u + d * v + ty;
-            for (var ch = 0; ch < 3; ch++)
-                data[(v * width + u) * 3 + ch] = (byte)Math.Clamp(Sample(x, y, ch) + 0.5f, 0, 255);
-        }
+            for (var u = 0; u < width; u++)
+                Put(data, (v * width + u) * 3, a * u + b * v + tx, c * u + d * v + ty);
+        });
         return new RgbImage(data, width, height);
     }
 

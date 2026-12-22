@@ -111,6 +111,7 @@ internal sealed class FaceEmbedder : IDisposable
 
     private readonly OrtModel _session;
     private readonly string _input;
+    private bool _oneByOne;
 
     public FaceEmbedder(OrtModel session)
     {
@@ -154,16 +155,46 @@ internal sealed class FaceEmbedder : IDisposable
         return image.Warp(112, 112, (float)pr, (float)-pi, (float)tx, (float)pi, (float)pr, (float)ty);
     }
 
-    public float[] Embed(RgbImage aligned)
+    /// <summary>
+    /// All the faces of a picture in one run: one run a face, the graphics card waited for each. DirectML refused
+    /// more faces in one run on a real card ("The parameter is incorrect" in a BatchNormalization): then the session
+    /// is made again and the faces go one by one from then on.
+    /// </summary>
+    public float[][] Embed(IReadOnlyList<RgbImage> aligned)
     {
-        var input = new DenseTensor<float>([1, 3, 112, 112]);
+        if (aligned.Count == 0) return [];
+        if (aligned.Count > 1 && !_oneByOne)
+        {
+            try
+            {
+                return Run(aligned);
+            }
+            catch (OnnxRuntimeException) when (_session.Device != "CPU")
+            {
+                _oneByOne = true;
+                _session.Renew();
+            }
+        }
+        return aligned.Select(face => Run([face])[0]).ToArray();
+    }
+
+    private float[][] Run(IReadOnlyList<RgbImage> aligned)
+    {
+        var input = new DenseTensor<float>([aligned.Count, 3, 112, 112]);
         var plane = 112 * 112;
         var buffer = input.Buffer.Span;
-        for (var p = 0; p < plane; p++)
-            for (var c = 0; c < 3; c++)
-                buffer[c * plane + p] = (aligned.Data[p * 3 + c] - 127.5f) / 127.5f;
+        for (var n = 0; n < aligned.Count; n++)
+        {
+            var data = aligned[n].Data;
+            var offset = n * 3 * plane;
+            for (var p = 0; p < plane; p++)
+                for (var c = 0; c < 3; c++)
+                    buffer[offset + c * plane + p] = (data[p * 3 + c] - 127.5f) / 127.5f;
+        }
         using var results = _session.Run(s => s.Run([NamedOnnxValue.CreateFromTensor(_input, input)]));
-        return Nms.Normalize(results[0].AsTensor<float>().ToArray());
+        var flat = results[0].AsTensor<float>().ToArray();
+        var dim = flat.Length / aligned.Count;
+        return Enumerable.Range(0, aligned.Count).Select(n => Nms.Normalize(flat.AsSpan(n * dim, dim))).ToArray();
     }
 
     public void Dispose() => _session.Dispose();

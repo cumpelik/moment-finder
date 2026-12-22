@@ -1610,9 +1610,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Several photos (and video moments) in the viewer with the people boxes: to see who someone is when a crop is too small.</summary>
-    public void OpenMoments(IEnumerable<(long MediaId, int TimeMs)> moments)
+    public void OpenMoments(IEnumerable<(long MediaId, int TimeMs, long DetectionId)> moments)
     {
-        var tiles = moments.Select(m => _host.Repo.Get(m.MediaId) is { } item ? new TileViewModel(item, m.TimeMs) : null)
+        var tiles = moments.Select(m => _host.Repo.Get(m.MediaId) is { } item ? new TileViewModel(item, m.TimeMs) { LookAt = m.DetectionId } : null)
             .OfType<TileViewModel>().ToList();
         if (tiles.Count == 0) return;
         var player = CreatePlayer(tiles, 0, autoPlay: false);
@@ -1695,7 +1695,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : null;
         var entries = new Playlist(tiles, t => new PlaylistEntry(t.Item, t.StartMs,
             t.Item.IsVideo && hasText ? [(Math.Max(0, t.StartMs - 1000), t.StartMs + MatchMomentMs)]
-            : best?.GetValueOrDefault(t.Item.Id)));
+            : best?.GetValueOrDefault(t.Item.Id)) { LookAt = t.LookAt });
 
         // What the videos can play: whole, the matching part, the best moments, the searched people, anybody else in them.
         var whole = new MomentChoice("Whole videos", MomentKind.Whole, []);

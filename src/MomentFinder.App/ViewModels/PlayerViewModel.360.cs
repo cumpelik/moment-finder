@@ -126,9 +126,25 @@ public sealed partial class PlayerViewModel
         Render360();
     }
 
-    private void Render360()
+    private DispatcherTimer? _lookSettled;
+
+    /// <summary>The mouse stopped turning the view: the sharp picture.</summary>
+    private DispatcherTimer LookSettled => _lookSettled ??= NewLookSettled();
+
+    private DispatcherTimer NewLookSettled()
     {
-        if (!View.Render()) return;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (Is360) Render360();
+        };
+        return timer;
+    }
+
+    private void Render360(int step = 1)
+    {
+        if (!View.Render(step)) return;
         SetPictureSize(View.Width, View.Height);
         VideoFrameChanged?.Invoke();
     }
@@ -139,7 +155,11 @@ public sealed partial class PlayerViewModel
         if (!Is360) return;
         _lookedAt = DateTime.UtcNow;
         View.Look(View.Yaw + yawBy, View.Pitch + pitchBy, View.Fov * zoom);
-        Render360();
+        // While the view turns, a coarser picture: it keeps up with the mouse also when the processor is busy
+        // (the analysis, a playing copy being made); the sharp one when the mouse stops.
+        Render360(2);
+        LookSettled.Stop();
+        LookSettled.Start();
         PeopleChanged?.Invoke();
     }
 
@@ -213,6 +233,81 @@ public sealed partial class PlayerViewModel
         _pathsOf = Current.Item.Id;
         _detections = _main.People.DetectionsOf(Current.Item.Id);
         _paths = _main.People.TrackPaths(Current.Item.Id);
+    }
+
+    /// <summary>Opened for someone (a face of Who is this): the view turns to them, close enough to see who it is.</summary>
+    private void LookAtPerson(PlaylistEntry entry)
+    {
+        if (entry.LookAt is not { } id || _main.People.DetectionsOf(entry.Item.Id).FirstOrDefault(d => d.Id == id) is not { } d) return;
+        var (yaw, pitch) = Fisheye360.FromEquirect(d.X + d.W / 2, d.Y + d.H / 2);
+        View.Look(yaw, pitch, 70);
+    }
+
+    /// <summary>A 360 video in the cloud without a copy here: shown as a still picture of its moment (see Still360).</summary>
+    [ObservableProperty] private bool _still360;
+    [ObservableProperty] private string _stillText = "";
+    private CancellationTokenSource? _stillLoading;
+
+    private void StopStill360()
+    {
+        Still360 = false;
+        _stillLoading?.Cancel();
+        _stillLoading = null;
+    }
+
+    /// <summary>
+    /// The moment of a 360 video that lives in the cloud, read from there as one picture (seconds), not the whole video
+    /// (gigabytes, minutes): enough to see who is in it. Playing it downloads it, when the user asks.
+    /// </summary>
+    private async Task Show360StillAsync(PlaylistEntry entry, int version)
+    {
+        var item = entry.Item;
+        var at = TakeStart(entry);
+        VideoPosition = at;
+        VideoTimeText = $"{Services.Format.Duration(at)} / {Services.Format.Duration((long)VideoLength)}";
+        var size = Cloud.Rclone.SizeText(item.Size);
+        Still360 = true;
+        StillText = $"A still picture of this moment, read from the cloud. Playing the video downloads all of it ({size}).";
+        LoadingText = "Opening this moment from the cloud...";
+        var loading = _stillLoading = new CancellationTokenSource();
+        DecodedImage? picture = null;
+        try
+        {
+            if (await _main.Streams.UrlAsync(item, loading.Token) is { } url)
+                picture = await Media.Still360.LoadAsync(item, url, at, loading.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception e) when (e is Cloud.RcloneException or IOException)
+        {
+            // Said below: the picture could not be read.
+        }
+        if (version != _loadVersion || !Still360) return;
+        if (picture == null)
+        {
+            StillText = $"This moment could not be read from the cloud. Playing the video downloads all of it ({size}).";
+            EndLoading();
+            return;
+        }
+        View.SetEquirect(picture.Bgra, picture.Width, picture.Height);
+        Render360();
+        VideoReady = true;
+        EndLoading();
+        PeopleChanged?.Invoke();
+        if (AutoPlay) _slideTimer.Start();
+    }
+
+    /// <summary>Play the 360 video shown as a still: downloaded first (its progress is shown), then from the same moment.</summary>
+    [RelayCommand]
+    private void PlayStill360()
+    {
+        if (!Still360) return;
+        StopStill360();
+        _slideTimer.Stop();
+        BeginLoading();
+        _ = DownloadAndPlayAsync(Current, _loadVersion, null);
     }
 
     private async Task Show360PhotoAsync(PlaylistEntry entry, int version)

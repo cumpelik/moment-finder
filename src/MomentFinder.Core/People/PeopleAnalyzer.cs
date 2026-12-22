@@ -36,8 +36,12 @@ public sealed class PeopleAnalyzer
         var path = await Cloud.MediaFiles.LocalPathAsync(item, ct);
         if (Fisheye360.IsDualFisheye(path))
         {
-            var (lens0, lens1) = await Task.Run(() => Fisheye360.SplitSideBySide(RgbImage.Load(path, 2 * Lens360Size)), ct);
-            var around = await Task.Run(() => Analyze360(lens0, lens1, includeWeak: false, Fisheye360.ModelOf(path)), ct);
+            var views = await Task.Run(() =>
+            {
+                var (lens0, lens1) = Fisheye360.SplitSideBySide(RgbImage.Load(path, 2 * Lens360Size));
+                return ViewsAround(lens0, lens1, Fisheye360.ModelOf(path), null);
+            }, ct);
+            var around = await Task.Run(() => Analyze360(views, includeWeak: false), ct);
             Save(item.Id, Frame(around, EquirectWidth, EquirectHeight, 0, null));
             return;
         }
@@ -59,14 +63,18 @@ public sealed class PeopleAnalyzer
     private const int View360Size = 768;
     private const double View360Fov = 100;
 
+    /// <summary>The six perspective views around a 360 picture (neighbours overlap), each to be analyzed like a photo.</summary>
+    private static List<(double Yaw, RgbImage View)> ViewsAround(RgbImage lens0, RgbImage lens1, LensModel model, Rot3? level) =>
+        Fisheye360.ViewsAround(lens0, lens1, Views360, View360Size, View360Size, View360Fov, model, level).ToList();
+
     /// <summary>
-    /// People in a 360 picture: six perspective views around (neighbours overlap), each analyzed like a photo, the
-    /// boxes put on the equirectangular map and the doubles of the overlaps dropped.
+    /// People in a 360 picture: its views around analyzed like photos, the boxes put on the equirectangular map and
+    /// the doubles of the overlaps dropped.
     /// </summary>
-    private List<DetectedObject> Analyze360(RgbImage lens0, RgbImage lens1, bool includeWeak, LensModel model, Rot3? level = null)
+    private List<DetectedObject> Analyze360(List<(double Yaw, RgbImage View)> views, bool includeWeak)
     {
         var all = new List<DetectedObject>();
-        foreach (var (yaw, view) in Fisheye360.ViewsAround(lens0, lens1, Views360, View360Size, View360Size, View360Fov, model, level))
+        foreach (var (yaw, view) in views)
             foreach (var d in _model.Analyze(view, includeWeak))
             {
                 var (u, v, w, h) = Fisheye360.ViewBoxToEquirect(yaw, Fisheye360.DefaultPitch, View360Fov, View360Size, View360Size,
@@ -101,6 +109,46 @@ public sealed class PeopleAnalyzer
         public int Missed;
     }
 
+    /// <summary>
+    /// A moment of a 360 video made ready for the model on the processor, while the model looks at the moment before:
+    /// one after the other, the graphics card waited for the reading and the drawing of the views most of the time.
+    /// </summary>
+    private sealed class Moment360
+    {
+        private readonly Lock _lock = new();
+        private Task<(RgbImage Lens0, RgbImage Lens1)>? _close;
+
+        public FFmpeg.DualFrame Frame { get; }
+        public Rot3? Level { get; }
+        public Task<List<(double Yaw, RgbImage View)>> Views { get; }
+
+        public Moment360(FFmpeg.DualFrame frame, LensModel model, Rot3? level)
+        {
+            Frame = frame;
+            Level = level;
+            Views = Task.Run(() => ViewsAround(RgbImage.Load(frame.Lens0, Lens360Size), RgbImage.Load(frame.Lens1, Lens360Size), model, level));
+        }
+
+        /// <summary>
+        /// The lenses at full detail, for a closer look. Asked ahead when somebody is followed (the closer look
+        /// likely wants them), otherwise read when the closer look needs them.
+        /// </summary>
+        public Task<(RgbImage Lens0, RgbImage Lens1)> Close()
+        {
+            lock (_lock)
+                return _close ??= Task.Run(() => (RgbImage.Load(Frame.Lens0, LensZoomSize), RgbImage.Load(Frame.Lens1, LensZoomSize)));
+        }
+
+        /// <summary>Done with the frame's files, so they can be deleted. Never fails: whoever needed the result met its error.</summary>
+        public async Task SettleAsync()
+        {
+            Task? close;
+            lock (_lock) close = _close;
+            foreach (var task in new Task?[] { Views, close })
+                try { if (task != null) await task; } catch (Exception) { }
+        }
+    }
+
     /// <summary>Degrees between two points of the map (0..1), across the seam too.</summary>
     private static double Apart(double u0, double v0, double u1, double v1)
     {
@@ -115,8 +163,9 @@ public sealed class PeopleAnalyzer
     /// or was not found any more, a narrow view (like a telephoto lens, from the lenses at full detail) is pointed
     /// where they were. What it finds joins the frame; a small box of the same person is replaced by the closer look.
     /// </summary>
-    private List<DetectedObject> LookCloser(List<DetectedObject> found, List<Followed> followed, FFmpeg.DualFrame frame, LensModel model, Rot3? level)
+    private List<DetectedObject> LookCloser(List<DetectedObject> found, List<Followed> followed, Moment360 moment, LensModel model)
     {
+        var level = moment.Level;
         static (float U, float V) Center(DetectedObject d) => (d.Box.CenterX / EquirectWidth % 1, d.Box.CenterY / EquirectHeight);
         var centers = new List<(float U, float V)>();
         foreach (var f in followed.OrderByDescending(f => f.Peak))
@@ -130,8 +179,7 @@ public sealed class PeopleAnalyzer
         }
         if (centers.Count > 0)
         {
-            var big0 = RgbImage.Load(frame.Lens0, LensZoomSize);
-            var big1 = RgbImage.Load(frame.Lens1, LensZoomSize);
+            var (big0, big1) = moment.Close().GetAwaiter().GetResult();
             foreach (var (cu, cv) in centers)
             {
                 var (yaw, pitch) = Fisheye360.FromEquirect(cu, cv);
@@ -201,6 +249,9 @@ public sealed class PeopleAnalyzer
         }
         var interval = FrameIntervalMs(video.DurationMs ?? 0) / 1000.0;
         var dir = Path.Combine(_paths.CacheDir, "people-frames", video.Id.ToString(CultureInfo.InvariantCulture));
+        // The next frame is made ready while the model looks at this one (both are waited for before the frames go).
+        Moment360? moment = null, next = null;
+        Task<RgbImage>? reading = null;
         try
         {
             var source = await Cloud.MediaFiles.LocalPathAsync(video, ct);
@@ -208,27 +259,37 @@ public sealed class PeopleAnalyzer
             if (Fisheye360.IsDualFisheye(source))
             {
                 // Keyframes only (two 4K streams); six views per moment.
+                var frames = await FFmpeg.ExtractDualFramesAsync(source, interval, 90, dir, LensZoomSize, ct);
+                var model = Fisheye360.ModelOf(source);
+                Moment360 Ready(int k) => new(frames[k], model, Fisheye360.LevelAt(source, frames[k].TimeMs / 1000.0));
                 var followed = new List<Followed>();
-                foreach (var frame in await FFmpeg.ExtractDualFramesAsync(source, interval, 90, dir, LensZoomSize, ct))
+                next = frames.Count > 0 ? Ready(0) : null;
+                for (var k = 0; k < frames.Count; k++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var lens0 = await Task.Run(() => RgbImage.Load(frame.Lens0, Lens360Size), ct);
-                    var lens1 = await Task.Run(() => RgbImage.Load(frame.Lens1, Lens360Size), ct);
-                    var model = Fisheye360.ModelOf(source);
-                    var level = Fisheye360.LevelAt(source, frame.TimeMs / 1000.0);
-                    var found = await Task.Run(() => Analyze360(lens0, lens1, includeWeak: true, model, level), ct);
-                    found = await Task.Run(() => LookCloser(found, followed, frame, model, level), ct);
-                    perFrame.Add((frame.TimeMs, EquirectWidth, EquirectHeight, found));
+                    moment = next!;
+                    next = k + 1 < frames.Count ? Ready(k + 1) : null;
+                    var views = await moment.Views;
+                    var found = await Task.Run(() => Analyze360(views, includeWeak: true), ct);
+                    var here = moment;
+                    found = await Task.Run(() => LookCloser(found, followed, here, model), ct);
+                    // Somebody is followed: the next closer look likely wants the lenses at full detail. Not when the
+                    // model runs on the processor: it uses the cores itself, and they may be read for nothing.
+                    if (followed.Count > 0 && _model.Device != "CPU") next?.Close();
+                    perFrame.Add((moment.Frame.TimeMs, EquirectWidth, EquirectHeight, found));
                 }
             }
             else
             {
                 var frames = await FFmpeg.ExtractFramesAsync(source, interval, 90, dir, FrameSize, ct, keyframesOnly: false, rotation: video.Rotation);
-                foreach (var frame in frames)
+                Task<RgbImage> Read(int k) => Task.Run(() => RgbImage.Load(frames[k], FrameSize));
+                reading = frames.Length > 0 ? Read(0) : null;
+                for (var k = 0; k < frames.Length; k++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var n = int.Parse(Path.GetFileNameWithoutExtension(frame), CultureInfo.InvariantCulture) - 1;
-                    var image = await Task.Run(() => RgbImage.Load(frame, FrameSize), ct);
+                    var image = await reading!;
+                    reading = k + 1 < frames.Length ? Read(k + 1) : null;
+                    var n = int.Parse(Path.GetFileNameWithoutExtension(frames[k]), CultureInfo.InvariantCulture) - 1;
                     var found = await Task.Run(() => _model.Analyze(image, includeWeak: true), ct);
                     perFrame.Add(((int)(n * interval * 1000), image.Width, image.Height, found));
                 }
@@ -265,6 +326,10 @@ public sealed class PeopleAnalyzer
         }
         finally
         {
+            // Stopped or failed on the way: what was still reading the frames ends first.
+            if (moment != null) await moment.SettleAsync();
+            if (next != null) await next.SettleAsync();
+            if (reading != null) try { await reading; } catch (Exception) { }
             try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }

@@ -79,6 +79,41 @@ public class SyncTests
     }
 
     [Fact]
+    public async Task AGroupNamedWholeKeepsOnlyTheFaceTheUserSaw()
+    {
+        using var lib = new TestLibrary();
+        for (var i = 0; i < 5; i++) lib.AddPhoto($"v{i}.jpg");
+        var source = lib.AddSource();
+        await lib.ScanAsync(source);
+        var items = lib.Repo.Query(new MediaFilter()).OrderBy(i => i.RelPath).ToList();
+        using (var c = lib.Db.Open()) c.Execute("UPDATE media SET kind=@video", new { video = (int)MediaKind.Video });
+        var people = new PeopleRepository(lib.Db);
+        // A face in each video, the second one the clearest: the cover of the group the user saw.
+        var faces = items.Select((item, i) => people.ReplaceDetections(item.Id,
+            [new NewDetection(Analysis.DetectionKind.Face, 0, 0.1f, 0.2f, 0.3f, 0.4f, 0.9f, i == 1 ? 0.9f : 0.5f, new float[16], null, null)])[0]).ToList();
+        var eva = people.CreatePerson("Eva");
+        var greta = people.CreatePerson("Greta");
+        // The group named at once (four videos), and a review page of Greta where one was "no".
+        people.Confirm(faces.Take(4), eva.Id);
+        people.Confirm([faces[4]], greta.Id);
+        people.Reject([faces[0]], greta.Id);
+        using (var c = lib.Db.Open()) c.Execute("DELETE FROM setting WHERE key='group_answers_undone'");
+
+        GroupAnswers.UndoOnce(lib.Db);
+
+        using var check = lib.Db.Open();
+        var confirmed = check.Query<(long Id, long? Person)>("SELECT id, person_id FROM detection WHERE confirmed=1").ToDictionary(d => d.Id, d => d.Person);
+        Assert.Equal(eva.Id, confirmed[faces[1]]);
+        Assert.Equal(greta.Id, confirmed[faces[4]]);
+        Assert.Equal(2, confirmed.Count);
+        // Withdrawn, not "no": the matching may still find Eva there, and the other computers follow.
+        var evaUid = Uid(lib, "person", eva.Id);
+        var withdrawn = Outbox(lib).Where(o => o.Field == evaUid && o.Value == null).ToList();
+        Assert.Equal(3, withdrawn.Count);
+        Assert.Empty(check.Query<long>("SELECT detection_id FROM rejection WHERE person_id=@Id", new { eva.Id }));
+    }
+
+    [Fact]
     public void MergedPersonIsFoundUnderTheNewKey()
     {
         using var lib = new TestLibrary();

@@ -608,6 +608,8 @@ public sealed class PeopleRepository
         public long Cluster { get; init; }
         public long Faces { get; init; }
         public long Media { get; init; }
+        /// <summary>Of Media, how many are videos.</summary>
+        public long Videos { get; init; }
         public long CoverId { get; init; }
     }
 
@@ -620,6 +622,7 @@ public sealed class PeopleRepository
         using var c = _db.Open();
         return c.Query<ClusterInfo>("""
             SELECT d.cluster AS Cluster, COUNT(*) AS Faces, COUNT(DISTINCT d.media_id) AS Media,
+                   COUNT(DISTINCT CASE WHEN m.kind=@video THEN d.media_id END) AS Videos,
                    (SELECT d2.id FROM detection d2 WHERE d2.cluster=d.cluster ORDER BY d2.quality DESC LIMIT 1) AS CoverId
             FROM detection d JOIN media m ON m.id=d.media_id
             WHERE d.kind=@face AND d.cluster IS NOT NULL AND d.person_id IS NULL AND m.missing=0
@@ -627,7 +630,7 @@ public sealed class PeopleRepository
             HAVING COUNT(DISTINCT d.media_id) >= 2
                AND 2 * SUM(d.suggest_person_id IS NOT NULL AND d.suggest_person_id IN (SELECT id FROM person WHERE hidden=0)) < COUNT(*)
             ORDER BY Media DESC
-            """, new { face = (int)DetectionKind.Face }).ToList();
+            """, new { face = (int)DetectionKind.Face, video = (int)Library.MediaKind.Video }).ToList();
     }
 
     public sealed class FigureInfo
@@ -699,14 +702,16 @@ public sealed class PeopleRepository
     }
 
     /// <summary>The photos and video moments of an unnamed group of faces, the clearest first.</summary>
-    public List<(long MediaId, int TimeMs)> ClusterMoments(long cluster, int limit)
+    /// <summary>Of each photo or video of the group its clearest face: where and when, so the viewer can show it.</summary>
+    public List<(long MediaId, int TimeMs, long DetectionId)> ClusterMoments(long cluster, int limit)
     {
         using var c = _db.Open();
-        return c.Query<(long MediaId, long TimeMs)>("""
-            SELECT d.media_id, MIN(d.time_ms) FROM detection d JOIN media m ON m.id=d.media_id
+        // SQLite takes the bare columns from the row with the MAX.
+        return c.Query<(long MediaId, long TimeMs, long DetectionId, double Quality)>("""
+            SELECT d.media_id, d.time_ms, d.id, MAX(d.quality) FROM detection d JOIN media m ON m.id=d.media_id
             WHERE d.cluster=@cluster AND d.person_id IS NULL AND m.missing=0
             GROUP BY d.media_id ORDER BY MAX(d.quality) DESC LIMIT @limit
-            """, new { cluster, limit }).Select(r => (r.MediaId, (int)r.TimeMs)).ToList();
+            """, new { cluster, limit }).Select(r => (r.MediaId, (int)r.TimeMs, r.DetectionId)).ToList();
     }
 
     public List<long> ClusterDetectionIds(long cluster)

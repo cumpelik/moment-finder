@@ -127,12 +127,11 @@ public static class Fisheye360
                 var o = (j * width + i) * 3;
                 var (u0, v0) = InLens(0, x, y, z, model);
                 var (u1, v1) = InLens(1, x, y, z, model);
-                for (var c = 0; c < 3; c++)
-                {
-                    var a = w > 0 ? lens0.Sample((float)(u0 * lens0.Width - 0.5), (float)(v0 * lens0.Height - 0.5), c) : 0;
-                    var b = w < 1 ? lens1.Sample((float)(u1 * lens1.Width - 0.5), (float)(v1 * lens1.Height - 0.5), c) : 0;
-                    data[o + c] = (byte)Math.Round(a * w + b * (1 - w));
-                }
+                var a = w > 0 ? lens0.SampleRgb((float)(u0 * lens0.Width - 0.5), (float)(v0 * lens0.Height - 0.5)) : default;
+                var b = w < 1 ? lens1.SampleRgb((float)(u1 * lens1.Width - 0.5), (float)(v1 * lens1.Height - 0.5)) : default;
+                data[o] = (byte)Math.Round(a.R * w + b.R * (1 - w));
+                data[o + 1] = (byte)Math.Round(a.G * w + b.G * (1 - w));
+                data[o + 2] = (byte)Math.Round(a.B * w + b.B * (1 - w));
             }
         });
         return new RgbImage(data, width, height);

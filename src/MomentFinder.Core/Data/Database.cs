@@ -25,6 +25,7 @@ public sealed class Database
         c.Execute("PRAGMA journal_mode=WAL;");
         Migrate(c, path);
         MomentFinder.Sync.FactSeed.Run(this);
+        MomentFinder.Sync.GroupAnswers.UndoOnce(this);
     }
 
     private readonly string _dataDir;

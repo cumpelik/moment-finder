@@ -13,6 +13,8 @@ public sealed partial class TileViewModel : ObservableObject
     public MediaItem Item { get; }
     /// <summary>Video: where the search matched, playback starts there.</summary>
     public int StartMs { get; }
+    /// <summary>The person the viewer is opened for (a detection): a 360 view turns to them.</summary>
+    public long? LookAt { get; init; }
 
     [ObservableProperty] private Bitmap? _thumb;
     [ObservableProperty] private bool _isSelected;

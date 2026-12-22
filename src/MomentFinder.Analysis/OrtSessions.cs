@@ -108,6 +108,13 @@ public sealed class OrtModel : IDisposable
         }
     }
 
+    /// <summary>A new session on the same hardware, after a failed run that may have left the old one broken.</summary>
+    public void Renew()
+    {
+        Session.Dispose();
+        (Session, Device) = OrtSessions.Create(_path, _preferAccelerator);
+    }
+
     private static bool IsDeviceLost(OnnxRuntimeException e) =>
         e.Message.Contains("887A00", StringComparison.OrdinalIgnoreCase) ||
         e.Message.Contains("device instance has been suspended", StringComparison.OrdinalIgnoreCase) ||

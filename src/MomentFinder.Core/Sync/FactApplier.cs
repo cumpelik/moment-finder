@@ -211,8 +211,9 @@ public sealed class FactApplier
 
     /// <summary>
     /// Who is (not) on each face and figure of a photo, by what anybody said of it: for each person the latest word
-    /// counts, and of the persons it is "yes" for, the latest. A detection nobody said anything of is left alone (its
-    /// confirmation may have been carried over by a track or the look, see ReplaceDetections).
+    /// counts, and of the persons it is "yes" for, the latest. A word taken back (no value, see GroupAnswers) is the
+    /// latest word too: the name it gave goes. A detection nobody said anything of is left alone (its confirmation
+    /// may have been carried over by a track or the look, see ReplaceDetections).
     /// </summary>
     public static void PeopleOf(SqliteConnection c, IDbTransaction? tx, long mediaId)
     {
@@ -221,10 +222,10 @@ public sealed class FactApplier
         // Under its old keys too, from before it was moved.
         var uids = new List<string> { uid };
         uids.AddRange(c.Query<string>("SELECT substr(obj, 3) FROM fact WHERE field='moved' AND value=@uid AND obj LIKE 'm:%'", new { uid }, tx));
-        var said = new List<(string Key, string Person, string Verdict, string Hlc)>();
+        var said = new List<(string Key, string Person, string? Verdict, string Hlc)>();
         foreach (var u in uids)
-            said.AddRange(c.Query<(string, string, string, string)>(
-                "SELECT obj, field, value, hlc FROM fact WHERE obj >= @from AND obj < @to AND value IS NOT NULL",
+            said.AddRange(c.Query<(string, string, string?, string)>(
+                "SELECT obj, field, value, hlc FROM fact WHERE obj >= @from AND obj < @to",
                 new { from = $"d:{u}:", to = $"d:{u};" }, tx));
         if (said.Count == 0) return;
         var detections = c.Query<(long Id, int Kind, long TimeMs, double X, double Y, double W, double H, long? PersonId, bool Confirmed)>(

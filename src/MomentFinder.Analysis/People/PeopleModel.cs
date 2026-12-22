@@ -39,10 +39,11 @@ public sealed class PeopleModel : IPeopleModel, IDisposable
         lock (_lock)
         {
             var result = new List<DetectedObject>();
-            foreach (var f in _faces.Detect(image))
+            var faces = _faces.Detect(image).Where(f => f.Box.W >= MinFace && f.Box.H >= MinFace).ToList();
+            var faceEmbeddings = _faceEmbedder.Embed(faces.Select(f => FaceEmbedder.Align(image, f.Landmarks)).ToList());
+            for (var i = 0; i < faces.Count; i++)
             {
-                if (f.Box.W < MinFace || f.Box.H < MinFace) continue;
-                var aligned = FaceEmbedder.Align(image, f.Landmarks);
+                var f = faces[i];
                 var side = Math.Max(f.Box.W, f.Box.H) * 1.6f;
                 result.Add(new DetectedObject
                 {
@@ -50,7 +51,7 @@ public sealed class PeopleModel : IPeopleModel, IDisposable
                     Box = f.Box,
                     Score = f.Score,
                     Quality = f.Score * Math.Min(1f, f.Box.W / 64f) * Frontal(f.Landmarks),
-                    Embedding = _faceEmbedder.Embed(aligned),
+                    Embedding = faceEmbeddings[i],
                     Crop = image.Crop(f.Box.CenterX - side / 2, f.Box.CenterY - side / 2, side, side, 112, 112),
                 });
             }

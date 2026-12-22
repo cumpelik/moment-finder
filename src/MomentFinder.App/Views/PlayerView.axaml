@@ -149,6 +149,11 @@
                 </Transitions>
             </Border.Transitions>
             <StackPanel Spacing="6">
+                <!-- A 360 video in the cloud shown as a still of its moment: why it does not play, and how it would -->
+                <DockPanel HorizontalAlignment="Center" MaxWidth="720" IsVisible="{Binding Still360}">
+                    <Button DockPanel.Dock="Right" Classes="accent" Margin="12,0,0,0" VerticalAlignment="Center" Command="{Binding PlayStill360Command}">Download and play</Button>
+                    <TextBlock Text="{Binding StillText}" FontSize="14" TextWrapping="Wrap" VerticalAlignment="Center" Effect="drop-shadow(0 1 3 #E0000000)" />
+                </DockPanel>
                 <!-- What the boxes are for and what an answer did: in the bar, so it never lies over a name -->
                 <TextBlock Text="{Binding PeopleHint}" IsVisible="{Binding ShowPeople}" FontSize="14" TextWrapping="Wrap" Effect="drop-shadow(0 1 3 #E0000000)"
                            HorizontalAlignment="Center" TextAlignment="Center" />

@@ -295,8 +295,16 @@ public sealed partial class PeopleViewModel : ObservableObject
     // ---- unnamed groups ----
 
     /// <summary>The photos of an unnamed group, to see the whole pictures (a face crop alone can be too small to tell).</summary>
-    public List<(long MediaId, int TimeMs)> ClusterMoments(CropViewModel card) =>
+    public List<(long MediaId, int TimeMs, long DetectionId)> ClusterMoments(CropViewModel card) =>
         card.Cluster is { } cluster ? _host.People.ClusterMoments(cluster, 30) : [];
+
+    /// <summary>"12 photos", "3 videos", "12 photos, 3 videos": a video is not called a photo (it may take long to open).</summary>
+    private static string Caption(long photos, long videos) => (photos, videos) switch
+    {
+        (_, 0) => Format.Count(photos, "photo", "photos"),
+        (0, _) => Format.Count(videos, "video", "videos"),
+        _ => $"{Format.Count(photos, "photo", "photos")}, {Format.Count(videos, "video", "videos")}",
+    };
 
     private int _clustersVersion;
 
@@ -324,7 +332,7 @@ public sealed partial class PeopleViewModel : ObservableObject
             {
                 Cluster = c.Cluster,
                 Count = c.Media,
-                Caption = c.Media == 1 ? "1 photo" : $"{c.Media} photos",
+                Caption = Caption(c.Media - c.Videos, c.Videos),
             };
             crop.LoadLater(() => CropPath(c.CoverId), 160);
             return crop;
@@ -340,22 +348,29 @@ public sealed partial class PeopleViewModel : ObservableObject
               "looks for them elsewhere (by the face, and on the same day also by the clothes). The eye hides strangers for good.";
     }
 
+    /// <summary>
+    /// The user named the face of a group: that face (with its body and its video track) is their word. The rest of
+    /// the group is only alike, not seen: the matching finds them from this face, with its guards (nobody twice at
+    /// once, look-alikes), or asks about them in the review. A group of faces in helmets and goggles holds several
+    /// people, and naming it whole confirmed all of them (two other people as the one named, both at once in one video).
+    /// </summary>
     public void NameCluster(CropViewModel card, string name)
     {
-        if (card.Cluster is not { } cluster || string.IsNullOrWhiteSpace(name)) return;
+        if (card.Cluster == null || string.IsNullOrWhiteSpace(name)) return;
         var person = _host.People.FindOrCreatePerson(name);
-        _host.People.Confirm(_host.People.ClusterDetectionIds(cluster), person.Id);
+        _host.People.Confirm(_host.People.SamePersonDetectionIds(card.DetectionId), person.Id);
         if (person.CoverDetectionId == null) _host.People.SetCover(person.Id, card.DetectionId);
         Clusters.Remove(card);
         HasClusters = Clusters.Count > 0;
         AfterChange();
     }
 
+    /// <summary>The figure shown is the user's word, the others of its group are found by their clothes (see NameCluster).</summary>
     public void NameFigure(CropViewModel card, string name)
     {
-        if (card.FigureKey is not { } key || string.IsNullOrWhiteSpace(name)) return;
+        if (card.FigureKey == null || string.IsNullOrWhiteSpace(name)) return;
         var person = _host.People.FindOrCreatePerson(name);
-        _host.People.Confirm(_host.People.FigureDetectionIds(key), person.Id);
+        _host.People.Confirm(_host.People.SamePersonDetectionIds(card.DetectionId), person.Id);
         if (person.CoverDetectionId == null) _host.People.SetCover(person.Id, card.DetectionId);
         RemoveFigure(card);
         AfterChange();

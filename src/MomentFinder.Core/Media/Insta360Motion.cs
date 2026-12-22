@@ -27,7 +27,7 @@ public readonly record struct Rot3(double M00, double M01, double M02, double M1
 /// </summary>
 public sealed class Insta360Motion
 {
-    private const string Magic = "8db42d694ccc418790edff439fe026bf";
+    internal const string Magic = "8db42d694ccc418790edff439fe026bf";
     private const int StoreEvery = 5; // 200 a second
 
     private readonly double _t0;

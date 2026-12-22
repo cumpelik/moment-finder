@@ -69,9 +69,10 @@ public sealed class View360
 
     /// <summary>
     /// The view from an equirectangular frame: where each view pixel is on the map, computed on a grid of 8 pixels
-    /// (cheap enough for every frame and every mouse move) and interpolated.
+    /// (cheap enough for every frame and every mouse move) and interpolated. step > 1: one map pixel for each block
+    /// of step x step view pixels, for a view being turned while the processor is busy with other work.
     /// </summary>
-    private void RenderEquirect(uint[] source)
+    private void RenderEquirect(uint[] source, int step)
     {
         const int cell = 8;
         int gw = Width / cell + 2, gh = Height / cell + 2;
@@ -90,11 +91,12 @@ public sealed class View360
         });
         var pixels = _pixels;
         int w = _eqW, h = _eqH;
-        Parallel.For(0, Height, j =>
+        Parallel.For(0, (Height + step - 1) / step, row =>
         {
+            var j = row * step;
             var gj = j / cell;
             var fy = (j % cell) / (float)cell;
-            for (var i = 0; i < Width; i++)
+            for (var i = 0; i < Width; i += step)
             {
                 var gi = i / cell;
                 var fx = (i % cell) / (float)cell;
@@ -113,7 +115,14 @@ public sealed class View360
                 var v = (grid[a + 1] * (1 - fx) + grid[a + 3] * fx) * (1 - fy) + (grid[b + 1] * (1 - fx) + grid[b + 3] * fx) * fy;
                 var sx = (int)u % w;
                 var sy = Math.Clamp((int)v, 0, h - 1);
-                pixels[j * Width + i] = (int)source[sy * w + sx];
+                var pixel = (int)source[sy * w + sx];
+                if (step == 1)
+                {
+                    pixels[j * Width + i] = pixel;
+                    continue;
+                }
+                for (var y = j; y < Math.Min(j + step, Height); y++)
+                    Array.Fill(pixels, pixel, y * Width + i, Math.Min(step, Width - i));
             }
         });
         using var fb = Output.Lock();
@@ -152,12 +161,12 @@ public sealed class View360
         Buffer.BlockCopy(bgra, 0, buffer, 0, size * 4);
     }
 
-    /// <summary>The view into Output; false until both lenses have a picture.</summary>
-    public bool Render()
+    /// <summary>The view into Output; false until both lenses have a picture. step: see RenderEquirect.</summary>
+    public bool Render(int step = 1)
     {
         if (_equirect is { } equirect)
         {
-            RenderEquirect(equirect);
+            RenderEquirect(equirect, step);
             return true;
         }
         if (_lens[0] is not { } a) return false;
