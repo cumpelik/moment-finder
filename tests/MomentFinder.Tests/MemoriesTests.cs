@@ -329,19 +329,41 @@ public class MemoriesTests
     }
 
     [Fact]
-    public void TheOneWithTheCameraIsFollowedAsMuchAsAsked()
+    public void TheOneWithTheCameraGetsTheirPartOfThe360Scenes()
     {
-        static InterestingMoments.Run360 Run(long track, int from, int to, double height) =>
-            new(1, track, 0, from, to, (to - from) / 1000.0 * 0.5, [], height);
-        InterestingMoments.Run360[] runs = [Run(1, 0, 60_000, 0.45), Run(2, 0, 20_000, 0.1)];
-        // Never: only the other one, and nothing after they are gone.
-        var never = MemoriesBuilder.Follow(runs, 6000, 12000, holderShare: 0);
-        Assert.All(never, s => Assert.Equal(2, s.Run.Track));
-        Assert.True(never[^1].End <= 26_000);
-        // As much as anybody: the camera holder takes turns with the other one.
-        var always = MemoriesBuilder.Follow(runs, 6000, 12000, holderShare: 100);
-        Assert.Contains(always, s => s.Run.Track == 1 && s.Start < 20_000);
-        Assert.True(MemoriesBuilder.Run360Worth(runs[0], 100) > MemoriesBuilder.Run360Worth(runs[0], 30));
+        static Shot Scene(long video, int from, double worth, bool holder = false) =>
+            new(new MediaItem { Id = video, Kind = MediaKind.Video, TakenAt = At(2026, 4, 3) + video * 600_000, RelPath = $"VID_{video}.insv" },
+                from, from + 10_000, worth, ShotKind.Video) { Track = holder ? 1 : 2, Holder = holder };
+        // Ten rides: in each somebody skiing along, and the one with the camera (the biggest of all, all the time).
+        var shots = Enumerable.Range(1, 10).SelectMany(v => new[] { Scene(v, 0, 0.6), Scene(v, 10_000, 0.85, holder: true) }).ToList();
+        static int Holder(IEnumerable<Shot> of) => of.Count(s => s.Holder);
+
+        // A minute of it: two scenes of ten of the holder at 20 %, however much each is worth; none at 0, half at 50.
+        var fifth = MemoriesBuilder.Fill(shots, 100_000, 20);
+        Assert.Equal((10, 2), (fifth.Count, Holder(fifth)));
+        Assert.Equal(0, Holder(MemoriesBuilder.Fill(shots, 100_000, 0)));
+        Assert.Equal(5, Holder(MemoriesBuilder.Fill(shots, 100_000, 50)));
+        // From different rides, in time order.
+        Assert.Equal(2, fifth.Where(s => s.Holder).Select(s => s.Item.Id).Distinct().Count());
+        Assert.Equal(fifth.OrderBy(s => s.Item.TakenAt).ThenBy(s => s.StartMs), fifth);
+        // Everything: all the others, and of the holder as much as makes a fifth of the whole.
+        var everything = MemoriesBuilder.Fill(shots, long.MaxValue, 20);
+        Assert.Equal((10, 2), (everything.Count(s => !s.Holder), Holder(everything)));
+        // Nobody else in the videos: still only their part of what the length would take of them.
+        var alone = shots.Where(s => s.Holder).ToList();
+        Assert.Equal(2, MemoriesBuilder.Fill(alone, long.MaxValue, 20).Count);
+        Assert.Single(MemoriesBuilder.Fill(alone, 50_000, 20));
+    }
+
+    [Fact]
+    public void TheOneWithTheCameraGivesWayToTheOthers()
+    {
+        static Shot Scene(int from, int to, double worth, bool holder) =>
+            new(new MediaItem { Id = 1, Kind = MediaKind.Video, TakenAt = At(2026, 4, 3), RelPath = "VID_1.insv" }, from, to, worth, ShotKind.Video)
+                { Track = holder ? 1 : 2, Holder = holder };
+        // Worth more than the skier, but in the picture all the time: the skier's seconds stay the skier's.
+        var kept = MemoriesBuilder.OnePerMoment([Scene(0, 20_000, 0.85, holder: true), Scene(5000, 12_000, 0.5, holder: false)], 6000);
+        Assert.Equal([(5000, 12_000, false), (12_000, 20_000, true)], kept.Select(s => (s.StartMs, s.EndMs, s.Holder)));
     }
 
     [Fact]

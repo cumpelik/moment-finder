@@ -47,6 +47,20 @@ public class Follow360Tests
     }
 
     [Fact]
+    public void WhoIsTooNearToFitIsSeenFromTheHeadDown()
+    {
+        // The one holding the camera: a hundred degrees tall, from 40 above the horizon to 60 below.
+        var holder = Person(1, (0, 90, -10, 80, 100), (3000, 90, -10, 80, 100));
+        var view = Follow360.Path([holder], 0, 60, 30, 1000, lead: 0)[30];
+        Assert.Equal(Follow360.MaxFov, view.Fov, 1);
+        // The top of the view is a little above their head (not the middle of the jacket in the middle).
+        Assert.InRange(view.Pitch + Follow360.VerticalOf(view.Fov) / 2, 42, 50);
+        // Somebody who fits stays in the middle.
+        var skier = Person(2, (0, 0, -5, 8, 18), (3000, 0, -5, 8, 18));
+        Assert.Equal(-5, Follow360.Path([skier], 0, 60, 30, 1000, lead: 0)[30].Pitch, 1);
+    }
+
+    [Fact]
     public void OthersNearByComeIntoThePictureOthersFarAwayDoNot()
     {
         var lead = Person(1, (0, 0, 0, 8, 18), (3000, 0, 0, 8, 18));

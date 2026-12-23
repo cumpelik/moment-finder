@@ -579,7 +579,7 @@ async Task<int> MemoriesCommand(string[] a)
                 case "--photo-seconds": o = o with { PhotoSeconds = Number() }; break;
                 case "--moment-seconds": o = o with { MomentSeconds = Number() }; break;
                 case "--min-moment-seconds": o = o with { MinMomentSeconds = Number() }; break;
-                case "--holder": o = o with { HolderShare = Number() }; break;
+                case "--holder": o = o with { HolderPart = Number() }; break;
                 case "--movie": movie = Path.GetFullPath(Value()); break;
                 case "--music": music = Path.GetFullPath(Value()); break;
                 case "--prepare-360": o = o with { Prepare360 = true }; break;

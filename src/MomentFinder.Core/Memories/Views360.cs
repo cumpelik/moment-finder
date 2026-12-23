@@ -15,7 +15,7 @@ namespace MomentFinder.Memories;
 public sealed class Views360(PeopleRepository people, string cacheDir)
 {
     /// <summary>Changed when the look of the views changes: views made before are made again.</summary>
-    private const string Look = "4";
+    private const string Look = "5";
     /// <summary>The views kept: the least recently used go when there are more.</summary>
     private const long CacheLimit = 6L << 30;
 
@@ -122,20 +122,50 @@ public sealed class Views360(PeopleRepository people, string cacheDir)
 
     /// <summary>
     /// Where the view looks in each picture of a 360 shot: after the shot's person (their track; another track of
-    /// theirs when the analysis was made again), with the other named people near them in the picture too.
+    /// theirs when the analysis was made again), with the other named people near them in the picture too. The one
+    /// holding the camera is followed by their figure (InterestingMoments.HolderOf), not by one of their tracks,
+    /// and does not pull a view of somebody else to themself.
     /// </summary>
     private List<Camera> Cameras(MediaItem item, MovieShot shot, int frames)
     {
         var named = people.NamedTracks(item.Id);
-        // The followed track (also of somebody without a name), and the named people who may come near.
-        var paths = people.TrackPaths(item.Id).Where(b => named.ContainsKey(b.Track) || b.Track == shot.Track).GroupBy(b => b.Track)
-            .Where(g => g.Any(b => b.TimeMs >= shot.StartMs - 2000 && b.TimeMs <= shot.EndMs + 2000))
+        var all = people.TrackPaths(item.Id);
+        var holder = InterestingMoments.HolderOf(all.Select(Box), people.FacedTracks(item.Id));
+        var figure = holder.Figure.Select(b => new TrackBox(b.Track, (int)b.TimeMs, (float)b.X, (float)b.Y, (float)b.W, (float)b.H)).ToList();
+        bool Near(IEnumerable<TrackBox> boxes) => boxes.Any(b => b.TimeMs >= shot.StartMs - 2000 && b.TimeMs <= shot.EndMs + 2000);
+        // The followed track (also of somebody without a name), and the named people who may come near; not what
+        // the analysis found of the holder besides their figure (a glove, the jacket: it lies in the figure).
+        var paths = all.Where(b => !holder.Tracks.Contains(b.Track) && (named.ContainsKey(b.Track) || b.Track == shot.Track)).GroupBy(b => b.Track)
+            .Where(g => Near(g) && (g.Key == shot.Track || !PartOf(g, figure)))
             .ToDictionary(g => g.Key, g => g.ToList());
         var order = paths.Keys.ToList();
         var lead = shot.Track is { } track && paths.ContainsKey(track) ? order.IndexOf(track)
             : order.FindIndex(t => named.TryGetValue(t, out var who) && shot.PersonIds?.Contains(who) == true);
+        var followed = order.Select(t => new Follow360.PersonPath(paths[t])).ToList();
+        if (shot.Track is { } theirs && holder.Tracks.Contains(theirs) && Near(figure))
+        {
+            followed.Add(new Follow360.PersonPath(figure));
+            lead = followed.Count - 1;
+        }
         var interval = PeopleAnalyzer.FrameIntervalMs(item.DurationMs ?? 0);
-        return Follow360.Path(order.Select(t => new Follow360.PersonPath(paths[t])).ToList(), shot.StartMs, frames, MovieRenderer.Fps, interval, lead);
+        return Follow360.Path(followed, shot.StartMs, frames, MovieRenderer.Fps, interval, lead);
+
+        static InterestingMoments.Box360 Box(TrackBox b) => new(b.Track, b.TimeMs, b.X, b.Y, b.W, b.H);
+    }
+
+    /// <summary>A track that lies in the holder's figure at half of the moments both are seen, or more.</summary>
+    private static bool PartOf(IEnumerable<TrackBox> boxes, List<TrackBox> figure)
+    {
+        var at = new Dictionary<int, TrackBox>();
+        foreach (var f in figure) at.TryAdd(f.TimeMs, f);
+        int both = 0, inside = 0;
+        foreach (var b in boxes)
+        {
+            if (!at.TryGetValue(b.TimeMs, out var o)) continue;
+            both++;
+            if (InterestingMoments.Inside(new(b.Track, b.TimeMs, b.X, b.Y, b.W, b.H), new(o.Track, o.TimeMs, o.X, o.Y, o.W, o.H)) >= 0.8) inside++;
+        }
+        return both > 0 && 2 * inside >= both;
     }
 
     private void Trim()

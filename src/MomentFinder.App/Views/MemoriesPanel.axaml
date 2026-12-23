@@ -156,11 +156,11 @@
                         <TextBlock Text="s" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,18,4" IsEnabled="{Binding HasVideos}"
-                                ToolTip.Tip="In 360 videos: how often the view follows the one holding the camera on a stick (big in the picture all the time) instead of the others. All the way to the left: never.">
-                        <TextBlock Text="In 360 videos follow" VerticalAlignment="Center" />
-                        <TextBlock Text="only the others" Classes="muted" VerticalAlignment="Center" />
-                        <Slider Minimum="0" Maximum="100" Value="{Binding HolderShare}" Width="140" VerticalAlignment="Center" />
-                        <TextBlock Text="also the one with the camera" Classes="muted" VerticalAlignment="Center" />
+                                ToolTip.Tip="In a 360 video the one holding the camera is in the picture all the time. The view follows the others first; the one with the camera where nobody else is to be seen, in about this many of the 360 scenes. All the way to the left: never.">
+                        <TextBlock Text="In 360 videos show the one holding the camera" VerticalAlignment="Center" />
+                        <Slider Minimum="0" Maximum="50" Value="{Binding HolderPart}" Width="140" VerticalAlignment="Center"
+                                TickFrequency="5" IsSnapToTickEnabled="True" />
+                        <TextBlock Text="{Binding HolderPartText}" Classes="muted" VerticalAlignment="Center" />
                     </StackPanel>
                 </WrapPanel>
 

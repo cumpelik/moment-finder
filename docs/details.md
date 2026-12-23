@@ -106,12 +106,16 @@ jerky. Through a 360 video the view goes from one person to another the way a ca
 each scene follows the one most worth it from there on, somebody already followed counts less (the more so
 right after their own scene, and nobody is followed more than twice in a row or four times in a video), and a
 scene ends early when somebody more worth it comes. So while several people
-ski together the scenes take turns among them instead of staying on the one holding the camera; the best of
-them are taken, and the same seconds of a video are not shown twice. A slider on the page (In 360 videos
-follow: only the others, also the one with the camera) says how much the one holding the camera on a stick is
-followed; all the way to the left never. They are told by being tall in the picture all the time, and their
-other tracks by being where they are, looking like them (the same clothes, the same face) or reaching right
-under the camera (their legs and skis). With nobody chosen, people
+ski together the scenes take turns among them; the best of them are taken, and the same seconds of a video are
+not shown twice. The one holding the camera (in the hand or on a stick) is in every moment of every 360 video,
+so they are handled by themself: their scenes give way to everybody else's (they are shown where nobody else
+is), and a slider on the page (In 360 videos show the one holding the camera) says in about how many of the 360
+scenes: 15 % unless changed, all the way to the left never. They are told by being tall in the picture all the
+time; their figure at a moment is the steadiest of their tall tracks, and a view of them shows them from the
+head down (they are too near to fit). What the analysis finds of them besides is not somebody to follow: a
+glove, a sleeve or the jacket's front in their figure or right beside it, their legs, skis and shadow right
+under the camera, the hand on the camera (as tall as a figure, but never with a face). People as near as them
+with a face of their own, at another side of the camera (in a cabin), are people as any. With nobody chosen, people
 without a name are followed too when they are seen for at least five seconds (one of the group, not a skier
 passing by), after the named ones. A 360 video the people analysis has not looked at yet gives a view ahead,
 and the page says how many those are. The camera's motion sensors tell about the ride too (a folder of a trip,

@@ -28,6 +28,11 @@ public static class Follow360
     /// <summary>How quickly the view turns and zooms after them (seconds): calm, as a hand on a camera.</summary>
     private const double TurnSeconds = 0.5, ZoomSeconds = 1.0;
     private const double Aspect = 16.0 / 9;
+    /// <summary>
+    /// Somebody too near to fit the widest view (the one holding the camera) is shown from the head down, this
+    /// much above the head: a face and shoulders, not the middle of a jacket.
+    /// </summary>
+    private const double HeadRoomDeg = 6;
 
     /// <summary>A person's path: their box on the equirectangular map (0..1) at the analyzed moments, in time order.</summary>
     public sealed record PersonPath(IReadOnlyList<TrackBox> Boxes);
@@ -88,7 +93,10 @@ public static class Follow360
             var fov = own;
             foreach (var n in near.Skip(1))
                 fov = Math.Max(fov, own + Math.Min(1, n.Weight) * (Need(n.Yaw, n.Pitch, n.W, n.H) - own));
-            last = new Camera(a.Yaw + aimYaw, aimPitch, Math.Clamp(fov, MinFov, MaxFov));
+            fov = Math.Clamp(fov, MinFov, MaxFov);
+            // The followed person's head stays in the picture: who does not fit is seen from the head down.
+            aimPitch = Math.Max(aimPitch, a.Pitch + a.H / 2 + HeadRoomDeg - VerticalOf(fov) / 2);
+            last = new Camera(a.Yaw + aimYaw, aimPitch, fov);
             if (!any)
             {
                 // The time before the first sight looks where they will be.
@@ -123,8 +131,19 @@ public static class Follow360
     /// <summary>An angle as the shortest turn, -180..180.</summary>
     internal static double Turn(double degrees) => ((degrees % 360) + 540) % 360 - 180;
 
+    /// <summary>How wide a view this high is; a height no view has (somebody right at the camera) gives the widest there is.</summary>
     internal static double HorizontalOf(double vfov) =>
-        2 * Math.Atan(Math.Tan(vfov * Math.PI / 360) * Aspect) * 180 / Math.PI;
+        2 * Math.Atan(Math.Tan(Math.Min(vfov, 170) * Math.PI / 360) * Aspect) * 180 / Math.PI;
+
+    internal static double VerticalOf(double fov) =>
+        2 * Math.Atan(Math.Tan(fov * Math.PI / 360) / Aspect) * 180 / Math.PI;
+
+    /// <summary>The view that follows one person by themself, by their size (degrees): how wide and how high it is.</summary>
+    internal static (double Fov, double VerticalFov) ViewOf(double width, double height)
+    {
+        var fov = Math.Clamp(Math.Max(width + 2 * MarginDeg, HorizontalOf(Math.Max(height / PersonShare, height + 2 * MarginDeg))), MinFov, MaxFov);
+        return (fov, VerticalOf(fov));
+    }
 
     /// <summary>
     /// Calm, without a lag: smoothed forward and then backward through the shot, so the view starts turning a little

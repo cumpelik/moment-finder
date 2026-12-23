@@ -335,6 +335,14 @@ public sealed class PeopleRepository
             .Select(r => new TrackBox(r.Track, (int)r.TimeMs, (float)r.X, (float)r.Y, (float)r.W, (float)r.H)).ToList();
     }
 
+    /// <summary>The tracks of a video a face was seen on.</summary>
+    public HashSet<long> FacedTracks(long mediaId)
+    {
+        using var c = _db.Open();
+        return c.Query<long>("SELECT DISTINCT track FROM detection WHERE media_id=@mediaId AND kind=@face AND track IS NOT NULL",
+            new { mediaId, face = (int)DetectionKind.Face }).ToHashSet();
+    }
+
     /// <summary>The tracks of a video that have a name (a named person who is not hidden), with who it is.</summary>
     public Dictionary<long, long> NamedTracks(long mediaId)
     {

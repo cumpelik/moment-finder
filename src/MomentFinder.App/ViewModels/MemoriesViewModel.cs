@@ -285,10 +285,13 @@ public sealed partial class MemoriesViewModel : ObservableObject
         Changed();
     }
 
-    /// <summary>In 360 videos the one holding the camera against the others (MemoriesOptions.HolderShare), the slider.</summary>
-    [ObservableProperty] private int _holderShare = 80;
+    /// <summary>In 360 videos how many of the scenes are of the one holding the camera (MemoriesOptions.HolderPart), the slider.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HolderPartText))] private int _holderPart = 15;
 
-    partial void OnHolderShareChanged(int value) => Changed();
+    partial void OnHolderPartChanged(int value) => Changed();
+
+    /// <summary>What the slider is set to, in words beside it.</summary>
+    public string HolderPartText => HolderPart <= 0 ? "never" : $"in about {HolderPart} % of the scenes";
 
     partial void OnMinMomentSecondsChanged(int value)
     {
@@ -329,7 +332,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         MomentSeconds = Math.Max(3, MomentSeconds),
         MinMomentSeconds = Math.Clamp(MinMomentSeconds, 1, Math.Max(3, MomentSeconds)),
         Prepare360 = Prepare360,
-        HolderShare = Math.Clamp(HolderShare, 0, 100),
+        HolderPart = Math.Clamp(HolderPart, 0, 100),
     };
 
     /// <summary>A choice changed: remembered, and the proposal follows in a moment.</summary>
@@ -597,7 +600,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         MomentSeconds = o.MomentSeconds;
         MinMomentSeconds = o.MinMomentSeconds;
         Prepare360 = o.Prepare360;
-        HolderShare = o.HolderShare;
+        HolderPart = o.HolderPart;
         _savedPlace = (o.SourceId, o.Folder ?? "");
         _savedFolders = o.Folders;
         _savedYears = (o.FromYear, o.ToYear);

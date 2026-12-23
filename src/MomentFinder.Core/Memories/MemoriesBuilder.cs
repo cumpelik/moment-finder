@@ -123,11 +123,11 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             ? videos360.Values.Select(v => (v.Id, Ride: Ride360.Of(v))).Where(r => r.Ride != null).ToDictionary(r => r.Id, r => r.Ride!)
             : [];
         double RideFactor(long id, int start, int end) => rides.TryGetValue(id, out var ride) ? ride.Factor(start, end) : 1;
-        // A 360 video nobody is followed in (the people not looked for yet, or nobody there): a view ahead, where the
-        // camera went, where the ride is hardest (or its middle).
+        // A 360 video nobody but the one with the camera is followed in (the people not looked for yet, or nobody
+        // there): a view ahead, where the camera went, where the ride is hardest (or its middle).
         if (persons.Count == 0)
         {
-            var followed = runs360.Select(r => r.MediaId).ToHashSet();
+            var followed = runs360.Where(r => !IsHolder(r)).Select(r => r.MediaId).ToHashSet();
             foreach (var video in videos360.Values.Where(v => !followed.Contains(v.Id)))
             {
                 var length = PlainLength(video.Id, minMs, maxMs);
@@ -140,14 +140,21 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         var runsOf = runs360.Where(run => !o.Together || persons.All(p => p == run.PersonId || run.With.Contains(p))).ToLookup(r => r.MediaId);
         foreach (var video in runsOf)
             // Through the video from one person to another, as long as each scene may be: the best of them are taken.
-            foreach (var (run, sceneStart, sceneEnd) in Follow(video.ToList(), minMs, maxMs, o.HolderShare))
+            // The one holding the camera is there all the time: scenes of their own, which give way to the others'
+            // (OnePerMoment) and of which only their part is taken (Fill).
+            foreach (var holder in new[] { false, true })
             {
-                var (start, end) = Fit(sceneStart, sceneEnd, videos360[video.Key].DurationMs ?? 0, minMs, maxMs);
-                shots.Add(new Shot(videos360[video.Key], start, end, Run360Worth(run, o.HolderShare) * RideFactor(video.Key, start, end), ShotKind.Video)
+                if (holder && o.HolderPart <= 0) continue;
+                foreach (var (run, sceneStart, sceneEnd) in Follow(video.Where(r => IsHolder(r) == holder).ToList(), minMs, maxMs))
                 {
-                    Track = run.Track,
-                    PersonIds = run.PersonId == 0 ? [] : [run.PersonId],
-                });
+                    var (start, end) = Fit(sceneStart, sceneEnd, videos360[video.Key].DurationMs ?? 0, minMs, maxMs);
+                    shots.Add(new Shot(videos360[video.Key], start, end, Run360Worth(run) * RideFactor(video.Key, start, end), ShotKind.Video)
+                    {
+                        Track = run.Track,
+                        PersonIds = run.PersonId == 0 ? [] : [run.PersonId],
+                        Holder = holder,
+                    });
+                }
             }
         // The jumps: a scene of their own, the jump a little after its middle, the view on the one who is biggest
         // there then (the one jumping with the camera), or ahead.
@@ -226,26 +233,26 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
     /// A person in a 360 video: worth a little less than a moment of a video made of them (the camera was not
     /// pointed at them), more the bigger they are; the one holding the camera (big all the time) is not worth more.
     /// </summary>
-    internal static double Run360Worth(InterestingMoments.Run360 run, int holderShare = 80)
+    internal static double Run360Worth(InterestingMoments.Run360 run)
     {
         var seconds = Math.Clamp(run.LengthMs / 1000.0, 1, 30);
         var worth = 0.45 + 0.4 * Math.Min(1, run.Score / seconds);
-        // The one with the camera on a stick as much as asked (MemoriesOptions.HolderShare); somebody without a
-        // name after the named ones.
-        if (IsHolder(run)) worth *= Math.Clamp(holderShare, 0, 100) / 100.0;
+        // Somebody without a name after the named ones.
         return run.PersonId == 0 ? worth * 0.85 : worth;
     }
+
 
     /// <summary>A jump is worth more than most scenes of people, the more the longer it flies.</summary>
     internal static double JumpWorth(Jump jump) => 0.8 + 0.2 * Math.Min(1, jump.AirMs / 1000.0);
 
-    /// <summary>The one holding the camera on a stick (InterestingMoments.Run360.Holder).</summary>
+    /// <summary>The one holding the camera, in the hand or on a stick (InterestingMoments.Run360.Holder).</summary>
     internal static bool IsHolder(InterestingMoments.Run360 run) => run.Holder || run.Height >= InterestingMoments.HolderHeight;
 
     /// <summary>
     /// Each second of a video once: of shots that show the same seconds (two people followed through the same part
     /// of a 360 video), the one most worth keeps them, and the other keeps only its own seconds when they are
-    /// enough for a shot. In time order.
+    /// enough for a shot. The one holding the camera gives way to everybody else, whatever they are worth: they
+    /// are shown where nobody else is. In time order.
     /// </summary>
     internal static List<Shot> OnePerMoment(List<Shot> shots, int least = 3000)
     {
@@ -253,7 +260,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         foreach (var video in shots.Where(s => s.IsVideo).GroupBy(s => s.Item.Id))
         {
             var taken = new List<Shot>();
-            foreach (var shot in video.OrderByDescending(s => s.Worth).ThenBy(s => s.StartMs))
+            foreach (var shot in video.OrderBy(s => s.Holder).ThenByDescending(s => s.Worth).ThenBy(s => s.StartMs))
             {
                 // The longest part of it no other shot shows.
                 var free = new List<(int Start, int End)> { (shot.StartMs, shot.EndMs) };
@@ -282,17 +289,14 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
     /// The scenes of one 360 video, the way a camera operator would choose whom to follow: from its first person
     /// seen to its last, each scene the one most worth following from there on, a person already followed worth less
     /// (the more so right after their own scene), so the view goes from one to another while several are around
-    /// instead of staying on the longest seen (the one holding the camera). Each scene is as long as it may be
-    /// (Varied) or as the person is still there; nobody there for long enough: on to where somebody comes. Each
-    /// person a fair part: the one seen all the time is not followed scene after scene (LeastAgain), and two tracks
-    /// of one named person are one person.
+    /// instead of staying on the longest seen. Each scene is as long as it may be (Varied) or as the person is
+    /// still there; nobody there for long enough: on to where somebody comes. Each person a fair part: the one seen
+    /// all the time is not followed scene after scene (LeastAgain), and two tracks of one named person are one
+    /// person. The one holding the camera is not among them: their scenes are laid out by themselves (Build).
     /// </summary>
-    internal static List<(InterestingMoments.Run360 Run, int Start, int End)> Follow(IReadOnlyList<InterestingMoments.Run360> runs, int minMs, int maxMs,
-        int holderShare = 80)
+    internal static List<(InterestingMoments.Run360 Run, int Start, int End)> Follow(IReadOnlyList<InterestingMoments.Run360> runs, int minMs, int maxMs)
     {
         var scenes = new List<(InterestingMoments.Run360, int, int)>();
-        // The one holding the camera not at all: as if not there (the view goes to the others, or nowhere).
-        if (holderShare <= 0) runs = runs.Where(r => !IsHolder(r)).ToList();
         if (runs.Count == 0) return scenes;
         var followed = new Dictionary<(long, long), int>();
         (long, long)? last = null;
@@ -311,7 +315,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
                 at = runs.Where(r => r.StartMs > at && Again(r) >= LeastAgain).Select(r => r.StartMs).DefaultIfEmpty(end).Min();
                 continue;
             }
-            double Worth(InterestingMoments.Run360 r) => Run360Worth(r, holderShare) * Again(r);
+            double Worth(InterestingMoments.Run360 r) => Run360Worth(r) * Again(r);
             var best = here.MaxBy(Worth)!;
             var worth = Worth(best);
             var from = Math.Max(at, best.StartMs);
@@ -444,9 +448,10 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             Math.Min(o.MinMomentSeconds, o.MomentSeconds) * 1000);
         var chosen = o.Length switch
         {
-            MemoriesLength.PerYear => inTime.GroupBy(s => s.Item.Taken.Year).SelectMany(year => Fill(year.ToList(), o.PerYearMinutes * 60_000L)).ToList(),
-            MemoriesLength.InTotal => Fill(inTime, o.TotalMinutes * 60_000L),
-            _ => inTime,
+            MemoriesLength.PerYear => inTime.GroupBy(s => s.Item.Taken.Year).SelectMany(year => Fill(year.ToList(), o.PerYearMinutes * 60_000L, o.HolderPart)).ToList(),
+            MemoriesLength.InTotal => Fill(inTime, o.TotalMinutes * 60_000L, o.HolderPart),
+            // Everything, but of the one holding the camera still only their part.
+            _ => Fill(inTime, long.MaxValue, o.HolderPart),
         };
         switch (o.Order)
         {
@@ -461,6 +466,28 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
             default:
                 return chosen;
         }
+    }
+
+    /// <summary>
+    /// The shots that fit the length, the one holding a 360 camera in their part of it: about holderPart percent
+    /// of the 360 scenes are views of them (the best of them, spread), whatever they would be worth against the
+    /// others: they are in every moment of every 360 video, so their worth cannot say how much of them is right.
+    /// With nobody else in the 360 videos they are that part of what the length takes of them.
+    /// </summary>
+    internal static List<Shot> Fill(List<Shot> shots, long budgetMs, int holderPart)
+    {
+        var holder = shots.Where(s => s.Holder).ToList();
+        if (holder.Count == 0) return Fill(shots, budgetMs);
+        var rest = shots.Where(s => !s.Holder).ToList();
+        var part = Math.Clamp(holderPart, 0, 100) / 100.0;
+        if (part <= 0) return Fill(rest, budgetMs);
+        static long Length(IEnumerable<Shot> of) => of.Sum(s => (long)s.LengthMs);
+        // What it would be without them tells how much of it is 360 scenes.
+        var around = Length(Fill(rest, budgetMs).Where(s => s.Is360));
+        var room = part * (around > 0 ? around : Math.Min(Length(holder), budgetMs));
+        var theirs = Fill(holder, (long)room);
+        var taken = theirs.Concat(Fill(rest, budgetMs - Length(theirs))).ToHashSet<Shot>(ReferenceEqualityComparer.Instance);
+        return shots.Where(taken.Contains).ToList();
     }
 
     /// <summary>
