@@ -69,7 +69,7 @@ public class SeamFitTests
     }
 
     /// <summary>The direction a point of a lens picture looks in (Fisheye360.InLens the other way).</summary>
-    private static (double X, double Y, double Z) FromLens(int lens, double u, double v, LensModel m)
+    internal static (double X, double Y, double Z) FromLens(int lens, double u, double v, LensModel m)
     {
         var (cx, cy) = lens == 0 ? (m.Cx0, m.Cy0) : (m.Cx1, m.Cy1);
         double dx = u - cx, dy = cy - v;

@@ -91,22 +91,6 @@ public class Follow360Tests
     // ---- the picture ----
 
     [Fact]
-    public void TheTwoLensesAreBroughtToOneBrightness()
-    {
-        // Lens 0 brighter than lens 1 where both see the same: both go to the middle.
-        var tables = Cut360.Matching([120, 128, 130, 100, 128, 124]);
-        Assert.InRange(tables[0][120], 109, 111);
-        Assert.InRange(tables[3][100], 109, 111);
-        Assert.Equal(128, tables[1][128]);
-        Assert.Equal(127, tables[2][130]);
-        Assert.Equal(127, tables[5][124]);
-        // A difference too big for two lenses (something close to the camera on the seam): moved only a little.
-        var far = Cut360.Matching([200, 128, 128, 60, 128, 128]);
-        Assert.InRange(far[0][200], 175, 180);
-        Assert.InRange(far[3][60], 66, 68);
-    }
-
-    [Fact]
     public void ThePictureTimeIsReadFromShowinfo()
     {
         Assert.Equal(0.48, Cut360.PictureTime(

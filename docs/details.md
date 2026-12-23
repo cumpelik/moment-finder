@@ -124,12 +124,20 @@ between two short turns is shorter) is a scene of its own, marked with a skier o
 hard ride (the snow shakes the camera) count a little more than standing about; a view ahead goes where the
 ride is hardest. The view is made from the
 original's two lenses at their full size (sharp when zoomed in, leveled by the camera's motion sensors at the
-moment each picture was taken, so a video at 25 pictures a second is as steady as one at 30; the two lenses
-brought to one brightness and colour where they meet, so the seam is not a line across the snow, and
-fitted to each other there: the camera's own calibration leaves them up to two degrees apart, so somebody
-crossing the seam showed twice; the first time a camera is seen a few of its pictures are looked at, a few
-seconds, and its back lens is turned and scaled until the two meet), or
-from the playing copy when the original is not on this computer. A 360 video that is only in the cloud is
+moment each picture was taken, so a video at 25 pictures a second is as steady as one at 30), or
+from the playing copy when the original is not on this computer. Where the two lenses meet, the seam must
+not show: held in the hand the camera turns all the time, so the seam wanders through a view that itself
+stands still. The lenses are fitted to each other first (the camera's own calibration leaves them up to two
+degrees apart: the first time a camera is seen a few of its pictures are looked at, a few seconds, and its
+back lens is turned and scaled until the two meet). That fits one distance only, as the lenses stand a few
+centimetres apart: something nearer on the seam lost its middle, something farther showed twice (a letter of
+a snowboard's name). So in every picture, all around the seam, a strip of one lens is looked for in the
+other, and each lens is moved across the seam by half of what they are apart there (nearer than about half a
+metre, the hand holding the camera, nothing brings them together). And the light: the sun from the side tints
+a lens along its edge (a pink band on the snow beside the seam), which is taken away from each lens by
+comparing its edge with itself a little further in; what the lenses then still differ by in brightness and
+colour goes to the middle of the two, all around for the whole lens, at one place of the seam fading out
+away from it. A 360 video that is only in the cloud is
 taken when "Prepare the others too" is chosen: a video made of it downloads it first (gigabytes each).
 Making a view takes a while (the original is two 4K videos): about three to six times its length on a
 processor, less with a graphics card that decodes HEVC.

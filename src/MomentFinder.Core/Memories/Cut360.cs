@@ -147,8 +147,8 @@ public static class Cut360
                 await full.Reader.WaitToReadAsync(ct) && full.Reader.TryRead(out var p) ? p : null;
             var shown = await NextAsync();
             var next = await NextAsync();
-            // How the two lenses differ in brightness and colour where both see the same (followed slowly: no flicker).
-            double[]? seam = null;
+            // Where the two lenses meet and how their light differs there, followed from picture to picture.
+            Seam360? seam = null;
             for (var frame = 0; frame < cameras.Count && shown != null; frame++)
             {
                 // The picture taken nearest to this output picture's time (a slower video: some are shown twice).
@@ -161,12 +161,7 @@ public static class Cut360
                 }
                 var (input, time) = shown.Value;
                 var level = source.Lenses ? source.Motion?.LensFromLevel(startSeconds + time) ?? Rot3.Identity : Rot3.Identity;
-                if (source.Lenses && only == null)
-                {
-                    var now = SeamLevels(input, inWidth, inHeight, source.FrameWidth, source.Model);
-                    seam ??= now;
-                    for (var c = 0; c < seam.Length; c++) seam[c] += (now[c] - seam[c]) * SeamFollow;
-                }
+                if (source.Lenses && only == null) (seam ??= new Seam360()).Take(input, inWidth, inHeight, source.FrameWidth, source.Model);
                 Render(input, inWidth, inHeight, source, level, cameras[frame], range, output, only, seam);
                 await sink.WriteAsync(output, ct);
                 progress?.Report((frame + 1) / (double)cameras.Count);
@@ -209,69 +204,6 @@ public static class Cut360
         var end = value.IndexOf(' ');
         if (end >= 0) value = value[..end];
         return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var t) ? t : null;
-    }
-
-    /// <summary>How quickly the matching of the lenses follows a change of the light (a part of the difference each picture).</summary>
-    private const double SeamFollow = 0.1;
-    /// <summary>The most the matching changes a lens: its brightness by this part, its colour by this many levels.</summary>
-    private const double MaxGain = 0.12, MaxShift = 6;
-
-    /// <summary>
-    /// What the two lenses show on the seam, where both see the same directions: the average of luma, U and V of
-    /// lens 0, then of lens 1. They differ (each lens has its own exposure, the sun shines into one): without
-    /// matching them, the seam is a line across the snow or the sky.
-    /// </summary>
-    internal static double[] SeamLevels(byte[] input, int inWidth, int inHeight, int lens, LensModel? model)
-    {
-        var sums = new double[6];
-        var n = 0;
-        var chroma = inWidth * inHeight;
-        var chromaSize = inWidth / 2 * (inHeight / 2);
-        for (var k = 0; k < 360; k += 3)
-        {
-            var (x, y) = (Math.Cos(k * Math.PI / 180), Math.Sin(k * Math.PI / 180));
-            var (u0, v0) = Fisheye360.InLens(0, x, y, 0, model);
-            var (u1, v1) = Fisheye360.InLens(1, x, y, 0, model);
-            int x0 = (int)(u0 * lens), y0 = (int)(v0 * inHeight), x1 = lens + (int)(u1 * lens), y1 = (int)(v1 * inHeight);
-            if (x0 < 0 || x0 >= lens || y0 < 0 || y0 >= inHeight || x1 < lens || x1 >= 2 * lens || y1 < 0 || y1 >= inHeight) continue;
-            sums[0] += input[y0 * inWidth + x0];
-            sums[3] += input[y1 * inWidth + x1];
-            var c0 = y0 / 2 * (inWidth / 2) + x0 / 2;
-            var c1 = y1 / 2 * (inWidth / 2) + x1 / 2;
-            sums[1] += input[chroma + c0];
-            sums[2] += input[chroma + chromaSize + c0];
-            sums[4] += input[chroma + c1];
-            sums[5] += input[chroma + chromaSize + c1];
-            n++;
-        }
-        return n == 0 ? [128, 128, 128, 128, 128, 128] : sums.Select(v => v / n).ToArray();
-    }
-
-    /// <summary>
-    /// For each lens and plane (luma, U, V) a table that brings it to the middle of the two: the brighter lens a
-    /// little darker, the darker a little brighter, the colours shifted to meet.
-    /// </summary>
-    internal static byte[][] Matching(double[] seam)
-    {
-        var tables = new byte[6][];
-        for (var c = 0; c < 3; c++)
-        {
-            var (a, b) = (seam[c], seam[c + 3]);
-            var middle = (a + b) / 2;
-            for (var lens = 0; lens < 2; lens++)
-            {
-                var own = lens == 0 ? a : b;
-                var table = new byte[256];
-                // Luma scaled (a difference of exposure), colour moved; never far (where the two do not see the same,
-                // something close to the camera on the seam, it is not a difference of the lenses).
-                var gain = own > 1 ? Math.Clamp(middle / own, 1 - MaxGain, 1 + MaxGain) : 1;
-                var shift = Math.Clamp(middle - own, -MaxShift, MaxShift);
-                for (var i = 0; i < 256; i++)
-                    table[i] = (byte)Math.Clamp(Math.Round(c == 0 ? i * gain : i + shift), 0, 255);
-                tables[lens * 3 + c] = table;
-            }
-        }
-        return tables;
     }
 
     /// <summary>
@@ -317,23 +249,22 @@ public static class Cut360
     /// mixed over a narrow band (Fisheye360.FrontWeight), as the playing copies are made.
     /// </summary>
     /// <param name="only">Only this lens was decoded (the input is that lens alone).</param>
-    /// <param name="seam">The lenses' levels on the seam (SeamLevels): matched to each other. Null: taken as they are.</param>
+    /// <param name="seam">Where the lenses meet and how their light differs (Seam360): brought together. Null: taken as they are.</param>
     internal static void Render(byte[] input, int inWidth, int inHeight, Source source, Rot3 level, Camera camera, (byte[] Luma, byte[] Chroma)? range,
-        byte[] output, int? only = null, double[]? seam = null)
+        byte[] output, int? only = null, Seam360? seam = null)
     {
-        var match = seam != null ? Matching(seam) : null;
-        var same = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
-        byte[] Table(int lens, int plane) => match?[lens * 3 + plane] ?? same;
-        // For each grid point: x, y in lens 0 (or the map), x, y in lens 1, and the share of lens 0; in input pixels.
+        // For each grid point: x, y in lens 0 (or the map), x, y in lens 1, the share of lens 0 (in input pixels),
+        // and what brings the lenses' light together: brightness (lens 0, lens 1 the opposite), then what is
+        // added to the two colour planes of lens 0 and of lens 1.
         int gw = Width / Cell + 2, gh = Height / Cell + 2;
-        var grid = new float[gw * gh * 5];
+        var grid = new float[gw * gh * Values];
         var lens = source.FrameWidth;
         Parallel.For(0, gh, gj =>
         {
             for (var gi = 0; gi < gw; gi++)
             {
                 var (x, y, z) = Fisheye360.ViewRay(camera.Yaw, camera.Pitch, camera.Fov, Width, Height, gi * Cell, gj * Cell);
-                var o = (gj * gw + gi) * 5;
+                var o = (gj * gw + gi) * Values;
                 if (only is { } one)
                 {
                     (x, y, z) = level.Apply(x, y, z);
@@ -345,8 +276,23 @@ public static class Cut360
                 else if (source.Lenses)
                 {
                     (x, y, z) = level.Apply(x, y, z);
-                    var (u0, v0) = Fisheye360.InLens(0, x, y, z, source.Model);
-                    var (u1, v1) = Fisheye360.InLens(1, x, y, z, source.Model);
+                    var (x0, y0, z0) = (x, y, z);
+                    var (x1, y1, z1) = (x, y, z);
+                    if (seam?.At(x, y, z) is { } s)
+                    {
+                        (grid[o + 5], grid[o + 6], grid[o + 7], grid[o + 8], grid[o + 9]) = (s.Luma, s.U0, s.V0, s.U1, s.V1);
+                        if (s.Half != 0)
+                        {
+                            // Each lens looks a little across the seam, so both show the same thing on it.
+                            var beta = Math.Asin(Math.Clamp(z, -1, 1));
+                            var flat = Math.Cos(beta);
+                            var (flat0, flat1) = (Math.Cos(beta - s.Half) / flat, Math.Cos(beta + s.Half) / flat);
+                            (x0, y0, z0) = (x * flat0, y * flat0, Math.Sin(beta - s.Half));
+                            (x1, y1, z1) = (x * flat1, y * flat1, Math.Sin(beta + s.Half));
+                        }
+                    }
+                    var (u0, v0) = Fisheye360.InLens(0, x0, y0, z0, source.Model);
+                    var (u1, v1) = Fisheye360.InLens(1, x1, y1, z1, source.Model);
                     grid[o] = (float)(u0 * lens);
                     grid[o + 1] = (float)(v0 * inHeight);
                     grid[o + 2] = (float)(lens + u1 * lens);
@@ -367,8 +313,8 @@ public static class Cut360
             for (var gj = 0; gj < gh; gj++)
                 for (var gi = 1; gi < gw; gi++)
                 {
-                    var o = (gj * gw + gi) * 5;
-                    var before = grid[o - 5];
+                    var o = (gj * gw + gi) * Values;
+                    var before = grid[o - Values];
                     while (grid[o] - before > inWidth / 2f) grid[o] -= inWidth;
                     while (before - grid[o] > inWidth / 2f) grid[o] += inWidth;
                 }
@@ -382,49 +328,62 @@ public static class Cut360
             var chromaRow = j % 2 == 0;
             for (var i = 0; i < Width; i++)
             {
-                var (ax, ay, bx, by, w) = At(grid, gw, i + 0.5f, j + 0.5f);
-                var luma = Mix(input, 0, inWidth, inHeight, source.Lenses, lens, ax, ay, bx, by, w, Table(0, 0), Table(1, 0));
+                var (ax, ay, bx, by, w) = At(grid, gw, i + 0.5f, j + 0.5f, out var light);
+                var brighter = light.Of(5);
+                var luma = Mix(input, 0, inWidth, inHeight, source.Lenses, lens, ax, ay, bx, by, w, 1 + brighter, 1 - brighter, 0, 0);
                 output[j * Width + i] = range is { } r ? r.Luma[luma] : luma;
                 if (!chromaRow || i % 2 != 0) continue;
                 // The colour of a 2 x 2 block: at its middle, on the half size planes.
-                var (cx0, cy0, cx1, cy1, cw) = At(grid, gw, i + 1, j + 1);
+                var (cx0, cy0, cx1, cy1, cw) = At(grid, gw, i + 1, j + 1, out var colour);
                 var o = j / 2 * (Width / 2) + i / 2;
-                var u = Mix(input, chromaIn, inWidth / 2, inHeight / 2, source.Lenses, lens / 2, cx0 / 2, cy0 / 2, cx1 / 2, cy1 / 2, cw, Table(0, 1), Table(1, 1));
+                var u = Mix(input, chromaIn, inWidth / 2, inHeight / 2, source.Lenses, lens / 2, cx0 / 2, cy0 / 2, cx1 / 2, cy1 / 2, cw,
+                    1, 1, colour.Of(6), colour.Of(8));
                 var v = Mix(input, chromaIn + chromaSize, inWidth / 2, inHeight / 2, source.Lenses, lens / 2, cx0 / 2, cy0 / 2, cx1 / 2, cy1 / 2, cw,
-                    Table(0, 2), Table(1, 2));
+                    1, 1, colour.Of(7), colour.Of(9));
                 output[outChroma + o] = range is { } r1 ? r1.Chroma[u] : u;
                 output[outChroma + outChromaSize + o] = range is { } r2 ? r2.Chroma[v] : v;
             }
         });
     }
 
-    /// <summary>The grid's values at a pixel of the output, between its four nearest points.</summary>
-    private static (float, float, float, float, float) At(float[] grid, int gw, float px, float py)
+    /// <summary>What the grid holds for each of its points.</summary>
+    private const int Values = 10;
+
+    /// <summary>A place of the output between the grid's four nearest points: any of their values there.</summary>
+    private readonly struct Between(float[] grid, int a, int b, float fx, float fy)
+    {
+        public float Of(int c) => (grid[a + c] * (1 - fx) + grid[a + Values + c] * fx) * (1 - fy) + (grid[b + c] * (1 - fx) + grid[b + Values + c] * fx) * fy;
+    }
+
+    /// <summary>
+    /// The grid's values at a pixel of the output, between its four nearest points: the places in the lenses and
+    /// the share of lens 0; the matching of light is read from what comes back with them.
+    /// </summary>
+    private static (float, float, float, float, float) At(float[] grid, int gw, float px, float py, out Between between)
     {
         var gx = px / Cell;
         var gy = py / Cell;
         int gi = (int)gx, gj = (int)gy;
-        float fx = gx - gi, fy = gy - gj;
-        var a = (gj * gw + gi) * 5;
-        var b = a + gw * 5;
-        float G(int c) => (grid[a + c] * (1 - fx) + grid[a + 5 + c] * fx) * (1 - fy) + (grid[b + c] * (1 - fx) + grid[b + 5 + c] * fx) * fy;
-        return (G(0), G(1), G(2), G(3), G(4));
+        var a = (gj * gw + gi) * Values;
+        between = new Between(grid, a, a + gw * Values, gx - gi, gy - gj);
+        return (between.Of(0), between.Of(1), between.Of(2), between.Of(3), between.Of(4));
     }
 
-    /// <summary>One plane's value at a place in lens 0 and in lens 1, mixed by the share of lens 0 (or on the map, wrapping around).</summary>
+    /// <summary>
+    /// One plane's value at a place in lens 0 and in lens 1, mixed by the share of lens 0 (or on the map, wrapping
+    /// around). The lenses' light brought together: each lens's value times its gain, plus what is added to it.
+    /// </summary>
     private static byte Mix(byte[] input, int plane, int width, int height, bool lenses, int lens, float ax, float ay, float bx, float by, float w,
-        byte[] table0, byte[] table1)
+        float gain0, float gain1, float more0, float more1)
     {
-        if (!lenses) return Sample(input, plane, width, height, ax, ay, 0, width, true);
-        if (w >= 1) return table0[Sample(input, plane, width, height, ax, ay, 0, lens, false)];
-        if (w <= 0) return table1[Sample(input, plane, width, height, bx, by, lens, lens, false)];
-        var a = table0[Sample(input, plane, width, height, ax, ay, 0, lens, false)];
-        var b = table1[Sample(input, plane, width, height, bx, by, lens, lens, false)];
-        return (byte)Math.Round(a * w + b * (1 - w));
+        if (!lenses) return (byte)(Sample(input, plane, width, height, ax, ay, 0, width, true) + 0.5f);
+        var a = w > 0 ? Sample(input, plane, width, height, ax, ay, 0, lens, false) * gain0 + more0 : 0;
+        var b = w < 1 ? Sample(input, plane, width, height, bx, by, lens, lens, false) * gain1 + more1 : 0;
+        return (byte)Math.Clamp(a * w + b * (1 - w) + 0.5f, 0, 255);
     }
 
     /// <summary>Bilinear, within the columns from left on (one lens: never the other lens's pixels).</summary>
-    private static byte Sample(byte[] input, int plane, int width, int height, float x, float y, int left, int columns, bool wrap)
+    private static float Sample(byte[] input, int plane, int width, int height, float x, float y, int left, int columns, bool wrap)
     {
         x -= 0.5f;
         y = Math.Clamp(y - 0.5f, 0, height - 1.001f);
@@ -440,7 +399,6 @@ public static class Cut360
         var x1 = wrap ? (x0 + 1) % width : x0 + 1;
         var row0 = plane + y0 * width;
         var row1 = row0 + width;
-        var value = (input[row0 + x0] * (1 - fx) + input[row0 + x1] * fx) * (1 - fy) + (input[row1 + x0] * (1 - fx) + input[row1 + x1] * fx) * fy;
-        return (byte)(value + 0.5f);
+        return (input[row0 + x0] * (1 - fx) + input[row0 + x1] * fx) * (1 - fy) + (input[row1 + x0] * (1 - fx) + input[row1 + x1] * fx) * fy;
     }
 }
