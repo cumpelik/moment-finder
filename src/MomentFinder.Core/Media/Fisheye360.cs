@@ -315,8 +315,17 @@ public static class Fisheye360
     /// </summary>
     public static LensModel ModelOf(string path) => SeamFit.Known(CalibrationOf(path));
 
-    /// <summary>The camera's own calibration from the file, or the default.</summary>
-    public static LensModel CalibrationOf(string path) => Calibrations.GetOrAdd(path, p => ReadCalibration(p) ?? LensModel.Default);
+    /// <summary>
+    /// The camera's own calibration from the file, or the default. A file not here yet (a cloud video shown as a
+    /// still) gets the default without it being kept: once downloaded, its own calibration is read.
+    /// </summary>
+    public static LensModel CalibrationOf(string path)
+    {
+        if (Calibrations.TryGetValue(path, out var known)) return known;
+        var read = ReadCalibration(path);
+        if (read == null && !File.Exists(path)) return LensModel.Default;
+        return Calibrations[path] = read ?? LensModel.Default;
+    }
 
     /// <summary>
     /// Insta360 writes each camera's lens calibration into the end of the file: "2_" then for each lens the radius,

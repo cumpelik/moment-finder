@@ -93,7 +93,9 @@ public sealed record SidebarEntry(SidebarKind Kind, long Id, string Name, string
     public bool IsTask => Kind is SidebarKind.Groups or SidebarKind.Review;
     /// <summary>A task with something to do: its count is a badge instead of the quiet number.</summary>
     public bool HasBadge => IsTask && Count.Length > 0 && Count != "0";
-    public bool HasPlainCount => HasCount && !HasBadge;
+    public bool HasPlainCount => HasCount && !HasBadge && !Counting;
+    /// <summary>Its count (and for a source its folders) is still being read: a bar runs in the count's place.</summary>
+    public bool Counting { get; init; }
 
     /// <summary>A local folder that is not on this computer now (a disk not connected, a library from another computer).</summary>
     public bool IsAway { get; init; }

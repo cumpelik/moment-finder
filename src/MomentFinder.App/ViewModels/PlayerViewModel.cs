@@ -64,7 +64,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     private bool _seeking;
     private int _moment;
     private bool _insideMoment;
-    private readonly Dictionary<string, Dictionary<long, List<(int StartMs, int EndMs)>>> _personMoments = new();
+    private readonly Dictionary<string, List<(int StartMs, int EndMs)>?> _personMoments = new();
 
     /// <summary>Every choice of the playlist; the current video offers those that apply to it.</summary>
     private readonly List<MomentChoice> _allChoices;
@@ -86,7 +86,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
                 && _main.People.NameOf(person) is { } name)
                 _allChoices.Add(new MomentChoice($"Only {name}", MomentKind.Person, [person]));
         var wanted = _allChoices.Where(c => c.Kind != MomentKind.Person || ReferenceEquals(c, MomentChoice)
-            || (c.PersonIds.Any(here.Contains) && PersonMoments(c.PersonIds).ContainsKey(id))).ToList();
+            || (c.PersonIds.Any(here.Contains) && PersonMoments(c.PersonIds, id) != null)).ToList();
         for (var i = MomentChoices.Count - 1; i >= 0; i--)
             if (!wanted.Contains(MomentChoices[i])) MomentChoices.RemoveAt(i);
         for (var i = 0; i < wanted.Count; i++)
@@ -108,11 +108,15 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
 
     /// <summary>What the slow load is doing: loading, or downloading a file that lives in the cloud.</summary>
     [ObservableProperty] private string _loadingText = "Loading...";
+    /// <summary>A load that knows how far it is (LoadingShare, 0 to 1) shows it; otherwise the bar just runs.</summary>
+    [ObservableProperty] private bool _loadingKnown;
+    [ObservableProperty] private double _loadingShare;
 
     /// <summary>A quick load shows nothing, a slow one "Loading..." (no flicker on every click).</summary>
     private void BeginLoading()
     {
         LoadingText = "Loading...";
+        LoadingKnown = false;
         _loadPending = true;
         IsLoading = false;
         _loadingTimer.Stop();
@@ -1006,17 +1010,18 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         var moments = MomentChoice.Kind switch
         {
             MomentKind.Match => entry.MatchMoments?.ToList(),
-            MomentKind.Person => PersonMoments(MomentChoice.PersonIds).GetValueOrDefault(entry.Item.Id),
+            MomentKind.Person => PersonMoments(MomentChoice.PersonIds, entry.Item.Id),
             _ => null,
         };
         return moments is { Count: > 0 } ? moments : null;
     }
 
-    private Dictionary<long, List<(int StartMs, int EndMs)>> PersonMoments(IReadOnlyList<long> personIds)
+    /// <summary>When these people are on screen in this video (null: never). Read for the video alone: the clicked item shows at once.</summary>
+    private List<(int StartMs, int EndMs)>? PersonMoments(IReadOnlyList<long> personIds, long mediaId)
     {
-        var key = string.Join(",", personIds);
+        var key = $"{string.Join(",", personIds)}@{mediaId}";
         if (!_personMoments.TryGetValue(key, out var moments))
-            _personMoments[key] = moments = _main.People.PersonSegments(personIds);
+            _personMoments[key] = moments = _main.People.PersonSegments(personIds, mediaId).GetValueOrDefault(mediaId);
         return moments;
     }
 

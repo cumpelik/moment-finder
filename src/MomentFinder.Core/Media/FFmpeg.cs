@@ -286,7 +286,25 @@ public static class FFmpeg
             "-v", "error", "-y", "-ss", atSeconds.ToString("0.###", CultureInfo.InvariantCulture), "-i", file,
             "-filter_complex", $"[0:v:0]scale={lensSize}:{lensSize}[a];[0:v:1]scale={lensSize}:{lensSize}[b];[a][b]hstack",
             "-frames:v", "1", "-q:v", "2", outJpeg,
-        ], ct);
+        ], ct, waited: true);
+        return code == 0 && File.Exists(outJpeg);
+    }
+
+    /// <summary>
+    /// Two key frames, each an elementary stream of its own (format "hevc" or "h264"), as one picture side by side,
+    /// each lensSize square. Someone waits on it: it runs at the normal priority.
+    /// </summary>
+    public static async Task<bool> DecodeDualStillAsync(string lens0, string lens1, string format, string outJpeg, int lensSize,
+        CancellationToken ct = default)
+    {
+        if (FfmpegPath.Value is not { } ffmpeg) return false;
+        Directory.CreateDirectory(Path.GetDirectoryName(outJpeg)!);
+        var (code, _, _) = await RunAsync(ffmpeg,
+        [
+            "-v", "error", "-y", "-f", format, "-i", lens0, "-f", format, "-i", lens1,
+            "-filter_complex", $"[0:v]scale={lensSize}:{lensSize}[a];[1:v]scale={lensSize}:{lensSize}[b];[a][b]hstack",
+            "-frames:v", "1", "-q:v", "2", outJpeg,
+        ], ct, waited: true);
         return code == 0 && File.Exists(outJpeg);
     }
 
@@ -530,7 +548,9 @@ public static class FFmpeg
         return File.Exists(a) && File.Exists(b) ? new DualFrame((int)(atSeconds * 1000), a, b) : null;
     }
 
-    private static async Task<(int Code, string StdOut, string StdErr)> RunAsync(string exe, IEnumerable<string> args, CancellationToken ct)
+    /// <summary>Waited: the user waits on it (a picture to show), so it does not give way to the background work.</summary>
+    private static async Task<(int Code, string StdOut, string StdErr)> RunAsync(string exe, IEnumerable<string> args, CancellationToken ct,
+        bool waited = false)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -546,7 +566,7 @@ public static class FFmpeg
         try
         {
             // Background work (thumbnails, frames for the analysis): the user's clicks come first.
-            p.PriorityClass = ProcessPriorityClass.BelowNormal;
+            if (!waited) p.PriorityClass = ProcessPriorityClass.BelowNormal;
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
         {

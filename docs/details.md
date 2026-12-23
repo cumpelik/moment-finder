@@ -209,8 +209,10 @@ SOURCES +, Folder in the cloud: photos put into a storage by other means
 A video in the cloud plays while it comes: it starts in about a second and can be moved in, the whole file
 is not downloaded first (rclone serves the folder to the player on this computer only, over several connections,
 decrypting on the way). A video without sound, such as a time-lapse, needs its first 15 seconds before it moves.
-360 videos are still downloaded whole (leveling them needs the whole file), and so is any video the player
-cannot read this way. Thumbnails of cloud videos are read from the stream too.
+360 videos are downloaded whole to play (leveling them needs the whole file), and so is any video the player
+cannot read this way. Until then a 360 video shows the moment as a still picture, leveled: only the file's
+index, the camera's motion and one key frame of each lens are read (a few seconds, the bar shows how far), and
+another moment of the same video reads only its key frames. Thumbnails of cloud videos are read from the stream too.
 For the search and the people a cloud video is downloaded once and looked at for both while it is here. The same
 file in two folders (a camera's folder kept twice) is looked at once: the copy gets its people from it and is not
 downloaded for them.

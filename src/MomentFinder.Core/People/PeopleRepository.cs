@@ -117,6 +117,13 @@ public sealed class PeopleRepository
             """).ToList();
     }
 
+    /// <summary>The name alone (ListPersons counts everybody's photos too).</summary>
+    public string? NameOf(long id)
+    {
+        using var c = _db.Open();
+        return c.QueryFirstOrDefault<string>("SELECT name FROM person WHERE id=@id", new { id });
+    }
+
     public Person? FindPerson(string name)
     {
         using var c = _db.Open();
@@ -762,20 +769,23 @@ public sealed class PeopleRepository
 
     /// <summary>For a video: where each person appears first (playback starts there).</summary>
     /// <summary>
-    /// When the people are on screen in each video: the spans of their tracks, widened by the frame interval
-    /// (a person is seen at sampled frames only) and merged when they touch.
+    /// When the people are on screen in each video (or only in that one): the spans of their tracks, widened by the
+    /// frame interval (a person is seen at sampled frames only) and merged when they touch. Over the whole library
+    /// it reads all the detections (a tenth of a second and more for each person): the viewer asks for its video.
     /// </summary>
-    public Dictionary<long, List<(int StartMs, int EndMs)>> PersonSegments(IEnumerable<long> personIds)
+    public Dictionary<long, List<(int StartMs, int EndMs)>> PersonSegments(IEnumerable<long> personIds, long? mediaId = null)
     {
         var ids = personIds.ToList();
         if (ids.Count == 0) return [];
         using var c = _db.Open();
-        var spans = c.Query<(long MediaId, long From, long To, long Duration)>("""
+        var inVideo = mediaId == null ? "" : "AND media_id=@mediaId";
+        var spans = c.Query<(long MediaId, long From, long To, long Duration)>($"""
             SELECT d.media_id, MIN(d.time_ms), MAX(d.time_ms), COALESCE(m.duration_ms, 0)
             FROM detection d JOIN media m ON m.id=d.media_id
-            WHERE m.kind=2 AND d.track IN (SELECT track FROM detection WHERE COALESCE(person_id, suggest_person_id) IN @ids AND track IS NOT NULL)
+            WHERE m.kind=2 {inVideo.Replace("media_id", "d.media_id")}
+              AND d.track IN (SELECT track FROM detection WHERE COALESCE(person_id, suggest_person_id) IN @ids AND track IS NOT NULL {inVideo})
             GROUP BY d.media_id, d.track
-            """, new { ids }).ToList();
+            """, new { ids, mediaId }).ToList();
         var result = new Dictionary<long, List<(int, int)>>();
         foreach (var video in spans.GroupBy(s => s.MediaId))
         {

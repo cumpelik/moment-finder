@@ -51,6 +51,13 @@ public sealed class IdentityService
     private readonly PeopleRepository _repo;
     private readonly object _gate = new();
 
+    /// <summary>
+    /// The matching's loops leave two threads of the pool free. Taking all of them (comparing 37 000 faces with
+    /// 33 000 takes a minute) held up all other background work by seconds: a folder clicked meanwhile showed its
+    /// photos five seconds later.
+    /// </summary>
+    private static readonly ParallelOptions LeaveRoom = new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 2) };
+
     public IdentityService(PeopleRepository repo) => _repo = repo;
 
     public event Action? Changed;
@@ -451,7 +458,7 @@ public sealed class IdentityService
             var added = 0;
             var results = new (long Person, float Score, float Second)[open.Count];
             var counts = lists.Select(l => l.Count).ToArray();
-            Parallel.For(0, open.Count, i =>
+            Parallel.For(0, open.Count, LeaveRoom, i =>
             {
                 var e = open[i].Embedding;
                 var top = closest[i];
@@ -553,7 +560,7 @@ public sealed class IdentityService
         var unnamed = Enumerable.Range(0, open.Count).Where(i => open[i].PersonId == null && open[i].Quality >= CrowdQuality &&
                                                                  (results[i].Score < FaceAuto || results[i].Score - results[i].Second < Margin)).ToArray();
         if (unnamed.Length < 3) return inCrowd;
-        Parallel.For(0, open.Count, i =>
+        Parallel.For(0, open.Count, LeaveRoom, i =>
         {
             if (open[i].PersonId != null || results[i].Person == 0 || results[i].Score < FaceSuggest) return;
             var e = open[i].Embedding;
@@ -614,7 +621,7 @@ public sealed class IdentityService
                 }
             // Somebody else, named elsewhere, is closer still: left to the pictures of all the years.
             var elsewhere = new bool[found.Count];
-            Parallel.For(0, found.Count, i =>
+            Parallel.For(0, found.Count, LeaveRoom, i =>
             {
                 var (_, f, person, score) = found[i];
                 HashSet<long> others = rejections.TryGetValue(f.Id, out var rejected) ? [.. rejected, person] : [person];
@@ -894,7 +901,7 @@ public sealed class IdentityService
         const int Part = 256;
         if (centroids.Count < 4 * Part) return Scan(0, centroids.Count);
         var parts = new (int Index, float Score)[(centroids.Count + Part - 1) / Part];
-        Parallel.For(0, parts.Length, p => parts[p] = Scan(p * Part, Math.Min(centroids.Count, (p + 1) * Part)));
+        Parallel.For(0, parts.Length, LeaveRoom, p => parts[p] = Scan(p * Part, Math.Min(centroids.Count, (p + 1) * Part)));
         var best = (Index: -1, Score: above);
         foreach (var part in parts)
             if (part.Score > best.Score) best = part;

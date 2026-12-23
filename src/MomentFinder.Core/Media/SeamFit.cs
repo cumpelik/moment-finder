@@ -39,6 +39,8 @@ public static class SeamFit
     {
         var calibration = Fisheye360.CalibrationOf(path);
         if (Fitted.TryGetValue(calibration, out var known)) return known;
+        // Not here yet (in the cloud): fitted once it is downloaded, not given up on now.
+        if (!File.Exists(path)) return calibration;
         Task<LensModel> task;
         lock (Running)
         {

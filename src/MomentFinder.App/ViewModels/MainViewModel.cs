@@ -230,8 +230,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private sealed record SidebarCounts(int Groups, long Suggestions, int Best, LibraryStats Stats, Dictionary<long, long> BySource,
         List<Person> Persons, List<FolderCount> Folders, List<PendingFolder> Pending, bool HasSearch, bool HasPeople, List<PreparedState> Prepared)
     {
+        /// <summary>
+        /// Groups, Suggestions and Best are known. They come seconds after the rest (on the real library 8 s at the
+        /// start against a quarter of a second): the folders do not wait for them.
+        /// </summary>
+        public bool PeopleKnown { get; init; }
+
         // Equal when the sidebar would look the same (the dictionaries and lists compared by content).
-        public bool Same(SidebarCounts? other) => other != null && Groups == other.Groups && Suggestions == other.Suggestions &&
+        public bool Same(SidebarCounts? other) => other != null && PeopleKnown == other.PeopleKnown && Groups == other.Groups && Suggestions == other.Suggestions &&
             Best == other.Best && Stats.Total == other.Stats.Total && Stats.Photos == other.Stats.Photos &&
             Stats.Videos == other.Stats.Videos && Stats.Analyzed == other.Stats.Analyzed && BySource.Count == other.BySource.Count &&
             BySource.All(kv => other.BySource.GetValueOrDefault(kv.Key, -1) == kv.Value) &&
@@ -258,12 +264,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SidebarCounts? counts = null;
             try
             {
-                var clusters = _host.People.UnnamedClusters();
-                counts = new SidebarCounts(
-                    // What Who is this shows: people seen only once are behind its checkbox, so they do not count.
-                    clusters.Count + _host.People.UnnamedFigures(clusters.Select(c => c.Cluster).ToHashSet()).Count(f => f.Tracks > 1),
-                    _host.People.SuggestionCount(),
-                    InterestingMoments.Find(_host.Db).Count,
+                var library = new SidebarCounts(0, 0, 0,
                     _host.Repo.Stats(Indexer.AnalysisVersion),
                     _host.Repo.CountBySource(),
                     _host.People.ListPersons(),
@@ -273,6 +274,25 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     _host.Indexer.HasSearch, _host.Indexer.HasPeople,
                     // How far the folders prepared for watching are: their marks on the left.
                     _host.Prepared.States());
+                // The folders and their counts at once; the people's counts known before stay meanwhile.
+                Dispatcher.UIThread.Post(() =>
+                {
+                    var shown = _counts is { PeopleKnown: true } known
+                        ? library with { Groups = known.Groups, Suggestions = known.Suggestions, Best = known.Best, PeopleKnown = true }
+                        : library;
+                    if (shown.Same(_counts)) return;
+                    _counts = shown;
+                    BuildSidebar();
+                });
+                var clusters = _host.People.UnnamedClusters();
+                counts = library with
+                {
+                    // What Who is this shows: people seen only once are behind its checkbox, so they do not count.
+                    Groups = clusters.Count + _host.People.UnnamedFigures(clusters.Select(c => c.Cluster).ToHashSet()).Count(f => f.Tracks > 1),
+                    Suggestions = _host.People.SuggestionCount(),
+                    Best = InterestingMoments.Find(_host.Db).Count,
+                    PeopleKnown = true,
+                };
             }
             catch (Exception e) when (e is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
             {
@@ -315,11 +335,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SidebarItems.Clear();
         SidebarPeople.Clear();
         var stats = _counts?.Stats;
+        var counting = _counts == null;
         SidebarItems.Add(new SidebarEntry(SidebarKind.All, 0, "All photos and videos", stats?.Total.ToString("N0") ?? "",
-            stats == null ? "" : $"{stats.Photos:N0} photos, {stats.Videos:N0} videos"));
+            stats == null ? "" : $"{stats.Photos:N0} photos, {stats.Videos:N0} videos") { Counting = counting });
         var best = _counts?.Best ?? 0;
+        var peopleCounting = _counts is not { PeopleKnown: true };
         if (best > 0 || _host.PeopleModel != null)
-            SidebarItems.Add(new SidebarEntry(SidebarKind.Best, 0, "Best moments", _counts == null ? "" : best.ToString("N0"), "The best moments of your videos"));
+            SidebarItems.Add(new SidebarEntry(SidebarKind.Best, 0, "Best moments", peopleCounting ? "" : best.ToString("N0"), "The best moments of your videos")
+                { Counting = peopleCounting });
         SidebarItems.Add(new SidebarEntry(SidebarKind.Memories, 0, "Memories", "",
             "Say who, where and when: their photos and the best moments of their videos play one after another"));
         SidebarItems.Add(new SidebarEntry(SidebarKind.Activity, 0, "What is going on", "",
@@ -337,7 +360,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var away = s.Kind == SourceKinds.Local && !Directory.Exists(s.Root);
             var mirror = mirrors.GetValueOrDefault(s.Id);
             var entry = SourceEntry(s, away, counts.GetValueOrDefault(s.Id), mirror);
-            if (_counts == null) entry = entry with { Count = "" };
+            // Its folders come with the counts: until then a bar says they are being read.
+            if (_counts == null) entry = entry with { Count = "", Counting = !away && entry.HasCount };
             // A folder being added to a cloud folder: how far it is shows at the cloud folder it goes to.
             if (merges.FirstOrDefault(j => j.TargetId == s.Id) is { } incoming) entry = MergeTarget(entry, incoming);
             if (merges.FirstOrDefault(j => j.SourceId == s.Id) is { } outgoing)
@@ -364,10 +388,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (persons.Count > 0 || groups > 0 || suggestions > 0 || _host.PeopleModel != null)
         {
             SidebarItems.Add(new SidebarHeader("PEOPLE", "", SidebarKind.Person));
-            SidebarItems.Add(new SidebarEntry(SidebarKind.Groups, 0, "Who is this?", _counts == null ? "" : groups.ToString("N0"),
-                "People nobody named yet: groups of faces, and people without a visible face (helmets, from behind)"));
-            SidebarItems.Add(new SidebarEntry(SidebarKind.Review, 0, "Review suggestions", _counts == null ? "" : suggestions.ToString("N0"),
-                "The analysis is not sure: confirm or reject, one key per answer"));
+            SidebarItems.Add(new SidebarEntry(SidebarKind.Groups, 0, "Who is this?", peopleCounting ? "" : groups.ToString("N0"),
+                "People nobody named yet: groups of faces, and people without a visible face (helmets, from behind)") { Counting = peopleCounting });
+            SidebarItems.Add(new SidebarEntry(SidebarKind.Review, 0, "Review suggestions", peopleCounting ? "" : suggestions.ToString("N0"),
+                "The analysis is not sure: confirm or reject, one key per answer") { Counting = peopleCounting });
             foreach (var p in persons)
                 SidebarPeople.Add(new SidebarEntry(SidebarKind.Person, p.Id, p.Name, p.MediaCount.ToString("N0"), p.Name));
         }
@@ -1373,6 +1397,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The results are being read or grouped for longer than a moment: the grid says so.</summary>
     [ObservableProperty] private bool _resultsLoading;
+    /// <summary>What is being read: the place clicked, or the search.</summary>
+    [ObservableProperty] private string _resultsLoadingText = "Loading...";
     private int _loads;
 
     private void LoadStarted()
@@ -1390,7 +1416,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task RunSearchAsync(bool keepSelection)
     {
         // What the user asked for is waited for; a refresh while the library is being read is not.
-        if (!keepSelection) LoadStarted();
+        if (!keepSelection)
+        {
+            ResultsLoadingText = !string.IsNullOrWhiteSpace(SearchText) ? "Searching..."
+                : CurrentScope is { } scope ? $"Opening {scope.Name}..." : "Loading...";
+            LoadStarted();
+        }
         try
         {
             await SearchAsync(keepSelection);

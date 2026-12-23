@@ -41,20 +41,29 @@ public sealed class CloudStreams : IDisposable
     /// <summary>
     /// The address the item plays from; null when it cannot be served (no rclone, the gate does not start): the
     /// caller downloads the file then, as before.
+    /// <para>
+    /// Pieces: for a few small reads at places far apart (a still of a 360 video: its index, two key frames), from a
+    /// gate of their own that reads only what is asked. The player's gate reads 64 MB ahead of every place, and
+    /// those downloads held each next small read up by seconds.
+    /// </para>
     /// </summary>
-    public async Task<string?> UrlAsync(MediaItem item, CancellationToken ct)
+    public Task<string?> UrlAsync(MediaItem item, CancellationToken ct) => UrlAsync(item, ct, pieces: false);
+
+    /// <inheritdoc cref="UrlAsync(MediaItem, CancellationToken)"/>
+    public async Task<string?> UrlAsync(MediaItem item, CancellationToken ct, bool pieces)
     {
         if (item.SourceRemote is not { } remote || !Rclone.IsAvailable) return null;
+        var key = pieces ? remote + "\n" + nameof(pieces) : remote;
         Task<Gate?> starting;
         lock (_gates)
         {
             if (_disposed) return null;
-            if (_gates.TryGetValue(remote, out var known) && (!known.IsCompleted || known.Result is { Process.HasExited: false }))
+            if (_gates.TryGetValue(key, out var known) && (!known.IsCompleted || known.Result is { Process.HasExited: false }))
                 starting = known;
             else
             {
-                if (_failed.TryGetValue(remote, out var at) && DateTime.UtcNow - at < TimeSpan.FromSeconds(30)) return null;
-                _gates[remote] = starting = Task.Run(() => StartAsync(remote));
+                if (_failed.TryGetValue(key, out var at) && DateTime.UtcNow - at < TimeSpan.FromSeconds(30)) return null;
+                _gates[key] = starting = Task.Run(() => StartAsync(remote, key, pieces));
             }
         }
         var gate = await starting.WaitAsync(ct);
@@ -62,7 +71,7 @@ public sealed class CloudStreams : IDisposable
         return gate.BaseUrl + string.Join('/', item.RelPath.Split('/').Select(Uri.EscapeDataString));
     }
 
-    private async Task<Gate?> StartAsync(string remote)
+    private async Task<Gate?> StartAsync(string remote, string key, bool pieces)
     {
         try
         {
@@ -83,7 +92,7 @@ public sealed class CloudStreams : IDisposable
         string[] parallel = [];
         try
         {
-            if (await _rclone.VersionAsync(CancellationToken.None) >= new Version(1, 68))
+            if (!pieces && await _rclone.VersionAsync(CancellationToken.None) >= new Version(1, 68))
                 parallel = ["--vfs-read-chunk-streams", "8", "--vfs-read-chunk-size", "1M"];
         }
         catch (RcloneException)
@@ -96,16 +105,19 @@ public sealed class CloudStreams : IDisposable
             var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
             // Each folder its own cache: two gates must not write the same file.
             var cache = Path.Combine(_cacheDir, Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(remote)))[..12]);
+            string[] reading = pieces
+                // Only what is asked, nothing kept (the caller keeps what it needs).
+                ? ["--vfs-cache-mode", "off", "--buffer-size", "0"]
+                // What was read is kept on the disk, and read ahead of the player.
+                : ["--vfs-cache-mode", "full", "--cache-dir", cache, "--vfs-cache-max-size", "2G", "--vfs-cache-max-age", "24h",
+                   "--vfs-read-ahead", "64M", "--buffer-size", "16M", .. parallel];
             Process process;
             try
             {
                 process = _rclone.Start([
                     "serve", "http", remote, "--addr", $"127.0.0.1:{port}", "--baseurl", "/" + token, "--read-only",
                     // Without it an S3 storage is asked for the time of every file of the folder, one by one.
-                    "--use-server-modtime", "--dir-cache-time", "30s",
-                    // What was read is kept on the disk, and read ahead of the player.
-                    "--vfs-cache-mode", "full", "--cache-dir", cache, "--vfs-cache-max-size", "2G", "--vfs-cache-max-age", "24h",
-                    "--vfs-read-ahead", "64M", "--buffer-size", "16M", .. parallel,
+                    "--use-server-modtime", "--dir-cache-time", "30s", .. reading,
                 ]);
             }
             catch (Exception e) when (e is RcloneException or System.ComponentModel.Win32Exception or IOException)
@@ -123,7 +135,7 @@ public sealed class CloudStreams : IDisposable
             lock (_gates)
                 if (_disposed) return null;
         }
-        lock (_gates) _failed[remote] = DateTime.UtcNow;
+        lock (_gates) _failed[key] = DateTime.UtcNow;
         return null;
     }
 

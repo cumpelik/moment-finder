@@ -951,11 +951,11 @@ public sealed partial class PeopleViewModel : ObservableObject
     /// <summary>The named people of one photo or video.</summary>
     public HashSet<long> PersonsIn(long mediaId) => _host.People.PersonsIn([mediaId]).ToHashSet();
 
-    public Dictionary<long, List<(int StartMs, int EndMs)>> PersonSegments(IReadOnlyList<long> personIds) =>
-        _host.People.PersonSegments(personIds);
+    public Dictionary<long, List<(int StartMs, int EndMs)>> PersonSegments(IReadOnlyList<long> personIds, long mediaId) =>
+        _host.People.PersonSegments(personIds, mediaId);
 
     public string? NameOf(long? personId) =>
-        personId is { } id ? _host.People.ListPersons(true).FirstOrDefault(p => p.Id == id)?.Name : null;
+        personId is { } id ? _host.People.NameOf(id) : null;
 
     public Dictionary<long, string> Names() => _host.People.ListPersons(true).ToDictionary(p => p.Id, p => p.Name);
 

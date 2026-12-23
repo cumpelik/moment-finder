@@ -263,18 +263,20 @@ public sealed partial class PlayerViewModel
     {
         var item = entry.Item;
         var at = TakeStart(entry);
-        VideoPosition = at;
-        VideoTimeText = $"{Services.Format.Duration(at)} / {Services.Format.Duration((long)VideoLength)}";
+        ShowStillTime(at);
         var size = Cloud.Rclone.SizeText(item.Size);
         Still360 = true;
         StillText = $"A still picture of this moment, read from the cloud. Playing the video downloads all of it ({size}).";
         LoadingText = "Opening this moment from the cloud...";
+        LoadingKnown = true;
+        LoadingShare = 0;
+        CreepTo(0);
         var loading = _stillLoading = new CancellationTokenSource();
-        DecodedImage? picture = null;
+        Media.Still360.Picture? picture = null;
         try
         {
-            if (await _main.Streams.UrlAsync(item, loading.Token) is { } url)
-                picture = await Media.Still360.LoadAsync(item, url, at, loading.Token);
+            if (await _main.Streams.UrlAsync(item, loading.Token, pieces: true) is { } url)
+                picture = await Media.Still360.LoadAsync(item, url, at, new Progress<double>(p => { if (version == _loadVersion) CreepTo(p); }), loading.Token);
         }
         catch (OperationCanceledException)
         {
@@ -291,12 +293,49 @@ public sealed partial class PlayerViewModel
             EndLoading();
             return;
         }
-        View.SetEquirect(picture.Bgra, picture.Width, picture.Height);
+        // The key frame nearest to the moment: the time (and the people's boxes) of that frame.
+        _startedAtMs = picture.AtMs;
+        ShowStillTime(picture.AtMs);
+        View.SetEquirect(picture.Image.Bgra, picture.Image.Width, picture.Image.Height);
         Render360();
         VideoReady = true;
         EndLoading();
         PeopleChanged?.Invoke();
         if (AutoPlay) _slideTimer.Start();
+    }
+
+    private void ShowStillTime(int ms)
+    {
+        VideoPosition = ms;
+        VideoTimeText = $"{Services.Format.Duration(ms)} / {Services.Format.Duration((long)VideoLength)}";
+    }
+
+    private DispatcherTimer? _creep;
+    private double _stepReached;
+
+    /// <summary>
+    /// The bar of a still being read: at each step it jumps there, between the steps it creeps on toward the next
+    /// one without reaching it, so it never stands as if stuck.
+    /// </summary>
+    private void CreepTo(double share)
+    {
+        _stepReached = share;
+        LoadingShare = Math.Max(LoadingShare, share);
+        if (_creep == null)
+        {
+            _creep = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+            _creep.Tick += (_, _) =>
+            {
+                if (!LoadingKnown || !_loadPending)
+                {
+                    _creep.Stop();
+                    return;
+                }
+                var next = Math.Min(1, _stepReached + 0.25);
+                LoadingShare += (next - LoadingShare) * 0.03;
+            };
+        }
+        _creep.Start();
     }
 
     /// <summary>Play the 360 video shown as a still: downloaded first (its progress is shown), then from the same moment.</summary>

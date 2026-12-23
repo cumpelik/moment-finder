@@ -270,6 +270,26 @@ public sealed class Insta360Motion
         }
     }
 
+    /// <summary>
+    /// From the last bytes of a file (its footer and the list of records): the trailer's size and how many bytes
+    /// from the end hold all this class reads (the samples and the metadata, not the other records, megabytes on
+    /// the X4). Null: no trailer, or its list is not in these bytes (then all of the trailer is needed).
+    /// </summary>
+    internal static (long Trailer, long Needed)? TailOf(ReadOnlySpan<byte> end)
+    {
+        if (end.Length < 78 || System.Text.Encoding.ASCII.GetString(end[^32..]) != Magic) return null;
+        var foot = end[^78..];
+        long trailer = BinaryPrimitives.ReadUInt32LittleEndian(foot[38..]);
+        int id = foot[1], size = (int)BinaryPrimitives.ReadUInt32LittleEndian(foot[2..]);
+        if (id != 0 || size <= 0 || size > end.Length - 78) return (trailer, trailer);
+        var index = end.Slice(end.Length - 78 - size, size);
+        var from = trailer;
+        for (var i = 0; i + 10 <= index.Length; i += 10)
+            if (index[i] is 1 or 3)
+                from = Math.Min(from, BinaryPrimitives.ReadUInt32LittleEndian(index[(i + 6)..]));
+        return (trailer, trailer - from);
+    }
+
     private static Dictionary<int, (long Offset, int Size)> Records(FileStream f)
     {
         var result = new Dictionary<int, (long, int)>();
