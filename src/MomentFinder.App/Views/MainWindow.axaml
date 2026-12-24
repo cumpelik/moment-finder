@@ -391,6 +391,15 @@
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
+                                <Border Classes="rgroup" IsVisible="{Binding IsGridMode}">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="To this computer" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="TrayArrowDown" Text="Download..." Click="OnDownloadSelection"
+                                                                ToolTip.Tip="Save a copy of the selected photos and videos to a folder on this computer (Ctrl+S); those in the cloud are downloaded" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
                                 <!-- The main actions of what is chosen on the left; all of them are on its own tab -->
                                 <Border x:Name="HomeCloudGroup" Classes="rgroup context" IsVisible="{Binding IsCloudFolderTab}">
                                     <DockPanel>
@@ -720,6 +729,8 @@
                                     <DockPanel>
                                         <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Selected photos" />
                                         <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="TrayArrowDown" Text="Download..." Click="OnDownloadSelection"
+                                                                ToolTip.Tip="Save a copy of the selected photos and videos to a folder on this computer (Ctrl+S); those in the cloud are downloaded" />
                                             <views:RibbonButton Icon="FolderMoveOutline" Text="Move..." Click="OnMoveSelection"
                                                                 ToolTip.Tip="Move the selected photos and videos to another folder in the cloud" />
                                             <views:RibbonButton Icon="TrashCanOutline" Text="Delete..." Click="OnDeleteSelection"
@@ -769,6 +780,8 @@
                                     <DockPanel>
                                         <TextBlock DockPanel.Dock="Bottom" Classes="rcaption" Text="Selected photos" />
                                         <StackPanel Orientation="Horizontal">
+                                            <views:RibbonButton Icon="TrayArrowDown" Text="Download..." Click="OnDownloadSelection"
+                                                                ToolTip.Tip="Save a copy of the selected photos and videos to a folder on this computer (Ctrl+S); those in the cloud are downloaded" />
                                             <views:RibbonButton Icon="BasketMinusOutline" Text="Remove from bucket" Command="{Binding RemoveSelectionFromBucketCommand}"
                                                                 ToolTip.Tip="Take the selection out of this bucket (Delete); the files stay" />
                                             <views:RibbonButton Icon="ArrowLeft" Text="Earlier" Click="OnBucketEarlier" ToolTip.Tip="One place earlier in the bucket's order (Ctrl+Left)" />
@@ -1007,6 +1020,8 @@
                                                                 ToolTip.Tip="Add this one to the bucket (B)" />
                                             <views:RibbonButton Icon="Basket" Text="In the bucket" Command="{Binding AddToBucketCommand}" IsVisible="{Binding InBucket}"
                                                                 ToolTip.Tip="It is in the bucket" />
+                                            <views:RibbonButton Icon="TrayArrowDown" Text="Download..." Click="OnPanelDownload"
+                                                                ToolTip.Tip="Save a copy of it to a folder on this computer; one in the cloud is downloaded" />
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
@@ -1106,6 +1121,32 @@
                         <Button Grid.Column="3" Click="OnShowCloudJobs" Margin="8,0,0,0" ToolTip.Tip="All uploads and changes in the cloud, how far they are">Show</Button>
                     </Grid>
                 </Border>
+                <!-- Download: how far, then where the copies are -->
+                <Border Classes="card" Margin="12,8,12,0" Padding="14,10" IsVisible="{Binding Downloads.Busy}">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <mi:MaterialIcon Kind="TrayArrowDown" Width="22" Height="22" Margin="0,0,10,0" />
+                        <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Downloads.StatusText}" TextWrapping="Wrap" />
+                            <ProgressBar Value="{Binding Downloads.Percent}" Minimum="0" Maximum="100" />
+                        </StackPanel>
+                        <Button Grid.Column="2" Command="{Binding Downloads.StopCommand}" Margin="12,0,0,0"
+                                ToolTip.Tip="Stops it; the files saved so far stay">Stop</Button>
+                    </Grid>
+                </Border>
+                <Border Classes="card" Margin="12,8,12,0" Padding="14,10" IsVisible="{Binding Downloads.Finished}">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                        <Panel Margin="0,0,10,0">
+                            <mi:MaterialIcon Kind="CheckCircleOutline" Width="22" Height="22" IsVisible="{Binding !Downloads.Attention}" />
+                            <mi:MaterialIcon Kind="AlertCircleOutline" Width="22" Height="22" Foreground="#F59E0B" IsVisible="{Binding Downloads.Attention}" />
+                        </Panel>
+                        <TextBlock Grid.Column="1" Text="{Binding Downloads.FinishedText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <Button Grid.Column="2" Command="{Binding Downloads.ShowInFolderCommand}" Margin="12,0,0,0" VerticalAlignment="Center">Show in folder</Button>
+                        <Button Grid.Column="3" Classes="icon" Command="{Binding Downloads.DismissCommand}" Margin="8,0,0,0" VerticalAlignment="Center"
+                                ToolTip.Tip="Got it">
+                            <mi:MaterialIcon Kind="Close" />
+                        </Button>
+                    </Grid>
+                </Border>
                 <!-- The folder shown is being read (how far), or is empty (why): right where its photos would be -->
                 <Border Classes="card" Margin="12,8,12,0" Padding="14,10" IsVisible="{Binding ScopeBanner}">
                     <StackPanel Spacing="8">
@@ -1161,6 +1202,7 @@
                 <!-- Right click on a photo: what can be done with the selection (the code says which) -->
                 <ScrollViewer.ContextMenu>
                     <ContextMenu Opening="OnTileMenuOpening">
+                        <MenuItem Header="Download..." Click="OnDownloadSelection" InputGesture="Ctrl+S" />
                         <MenuItem x:Name="TileMenuMove" Header="Move..." Click="OnMoveSelection" />
                         <MenuItem x:Name="TileMenuDelete" Header="Delete..." Click="OnDeleteSelection" />
                         <MenuItem x:Name="TileMenuWhy" IsEnabled="False" />

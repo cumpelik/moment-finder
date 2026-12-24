@@ -369,6 +369,14 @@ public partial class PlayerView : UserControl
     private long? _pressedBox;
     private long? _pressedTick;
 
+    /// <summary>Download: a copy of the one shown to a file on this computer; it goes on in the background.</summary>
+    private async void OnDownload(object? sender, RoutedEventArgs e)
+    {
+        if (_vm is not { } vm || TopLevel.GetTopLevel(this) is not Window owner) return;
+        await DownloadAsk.AskAsync(owner, vm.Downloads, [vm.Current.Item]);
+        KeyboardWanted?.Invoke();
+    }
+
     private async void AskWho(long detectionId)
     {
         if (_vm is not { } vm || TopLevel.GetTopLevel(this) is not Window owner) return;
@@ -435,6 +443,7 @@ public partial class PlayerView : UserControl
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         switch (e.Key)
         {
+            case Key.S when e.KeyModifiers.HasFlag(KeyModifiers.Control): OnDownload(null, e); break;
             case Key.Left when shift: _vm.SeekBy(-10); break;
             case Key.Right when shift: _vm.SeekBy(10); break;
             case Key.Left or Key.PageUp: _vm.Previous(); break;

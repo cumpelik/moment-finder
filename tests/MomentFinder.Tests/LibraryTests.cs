@@ -305,6 +305,40 @@ public class LibraryTests
     }
 
     [Fact]
+    public async Task ADownloadKeepsTheNameAndTimeAndTakesNoOtherFile()
+    {
+        using var lib = new TestLibrary();
+        lib.AddPhoto("x/IMG_1.jpg", color: "red");
+        await lib.ScanAsync(lib.AddSource());
+        var item = lib.Repo.Query(new MediaFilter()).Single();
+        var target = Path.Combine(lib.Root, "downloads");
+        Directory.CreateDirectory(target);
+        var ct = TestContext.Current.CancellationToken;
+
+        var first = SaveCopy.FreeName(target, item.FileName);
+        await SaveCopy.SaveAsync(item, first, null, ct);
+        Assert.Equal(File.ReadAllBytes(item.FullPath), File.ReadAllBytes(first));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(item.Mtime).UtcDateTime, File.GetLastWriteTimeUtc(first));
+
+        // Downloaded again: beside it, like a browser does; no half file is left.
+        var second = SaveCopy.FreeName(target, item.FileName);
+        Assert.Equal("IMG_1 (2).jpg", Path.GetFileName(second));
+        await SaveCopy.SaveAsync(item, second, null, ct);
+        Assert.Equal(["IMG_1 (2).jpg", "IMG_1.jpg"], Directory.GetFiles(target).Select(Path.GetFileName).Order());
+
+        // The bucket's plan says what is there already, before anything is copied.
+        var buckets = new BucketService(lib.Db, lib.Repo);
+        var bucket = buckets.Create("Trip");
+        buckets.Add(bucket.Id, [item.Id]);
+        var plain = new ExportOptions(NumberByOrder: false);
+        Assert.True(Assert.Single(buckets.PlanExport(bucket.Id, target, plain)).There);
+        var elsewhere = Path.Combine(lib.Root, "elsewhere");
+        var step = Assert.Single(buckets.PlanExport(bucket.Id, elsewhere, plain));
+        Assert.False(step.There);
+        Assert.Equal(Path.Combine(elsewhere, "IMG_1.jpg"), step.Target);
+    }
+
+    [Fact]
     public void APreferenceOfTheWindowDoesNotWaitForAnotherWrite()
     {
         using var lib = new TestLibrary();

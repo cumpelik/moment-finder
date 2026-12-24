@@ -74,6 +74,7 @@ public partial class MainWindow : Window
             _vm.PropertyChanged -= OnVmPropertyChanged;
             _vm.ResultsReset -= OnResultsReset;
             _vm.LibraryCopy.RestartRequested -= Restart;
+            _vm.Downloads.ShowRequested -= OnShowDownload;
         }
         _vm = DataContext as MainViewModel;
         if (_vm == null) return;
@@ -82,6 +83,7 @@ public partial class MainWindow : Window
         _vm.PropertyChanged += OnVmPropertyChanged;
         _vm.ResultsReset += OnResultsReset;
         _vm.LibraryCopy.RestartRequested += Restart;
+        _vm.Downloads.ShowRequested += OnShowDownload;
         _activityPage = new ActivityPanel(_vm.Activity);
         ActivityHost.Content = _activityPage;
         MemoriesHost.Content = new MemoriesPanel(_vm.Memories);
@@ -295,6 +297,9 @@ public partial class MainWindow : Window
                 break;
             case Key.P:
                 _vm.PlayAllCommand.Execute(null);
+                break;
+            case Key.S when ctrl:
+                OnDownloadSelection(null, e);
                 break;
             case Key.S:
                 _vm.ShuffleCommand.Execute(null);
@@ -1327,18 +1332,36 @@ public partial class MainWindow : Window
         if (error != null) await Dialogs.InfoAsync(this, "It did not start", error);
     }
 
+    /// <summary>The bucket's originals to a folder; the downloads card above the photos says how far, and where they are.</summary>
     private async void OnExportBucket(object? sender, RoutedEventArgs e)
     {
         if (_vm == null) return;
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Copy the bucket to" });
+        var start = _vm.Downloads.LastFolder is { } last && Directory.Exists(last)
+            ? await StorageProvider.TryGetFolderFromPathAsync(last)
+            : await StorageProvider.TryGetWellKnownFolderAsync(WellKnownFolder.Downloads);
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Copy the bucket to", SuggestedStartLocation = start });
         if (folders.Count == 0 || folders[0].TryGetLocalPath() is not { } target) return;
-        var progress = new Progress<(int Done, int Total)>(p => _vm.ResultSummary = $"Copying {p.Done} / {p.Total}...");
-        var result = await _vm.ExportBucketAsync(target, progress);
-        if (result == null) return;
-        var message = $"Copied {result.Copied}" + (result.Skipped > 0 ? $", {result.Skipped} were already there" : "") + $" to {target}.";
-        if (result.Errors.Count > 0)
-            message += $"\n\n{result.Errors.Count} failed:\n" + string.Join("\n", result.Errors.Take(10));
-        await Dialogs.InfoAsync(this, "Bucket copied", message);
-        _vm.SearchNowCommand.Execute(null);
+        try
+        {
+            _vm.ExportBucket(target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await Dialogs.InfoAsync(this, "Copy the bucket", ex.Message);
+        }
     }
+
+    /// <summary>Download: the selected photos and videos to this computer.</summary>
+    private async void OnDownloadSelection(object? sender, RoutedEventArgs e)
+    {
+        if (_vm != null) await DownloadAsk.AskAsync(this, _vm.Downloads, _vm.SelectedItems());
+    }
+
+    /// <summary>Download on the Photo or Video tab: the one in the panel.</summary>
+    private async void OnPanelDownload(object? sender, RoutedEventArgs e)
+    {
+        if (_vm?.PanelPlayer is { } player) await DownloadAsk.AskAsync(this, _vm.Downloads, [player.Current.Item]);
+    }
+
+    private void OnShowDownload(string path) => DownloadAsk.Show(this, path);
 }

@@ -38,6 +38,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public MemoriesViewModel Memories { get; }
     /// <summary>The movies being made of the shots of Memories.</summary>
     public MovieJobsViewModel Movies { get; }
+    /// <summary>Copies being saved to this computer (Download, a bucket copied out).</summary>
+    public DownloadsViewModel Downloads { get; } = new();
     /// <summary>The views of 360 videos that follow people: made once for the show and the movies.</summary>
     public Views360 Views360 => _host.Views360;
     /// <summary>What is going on in the background, as a page in place of the photos.</summary>
@@ -1366,11 +1368,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _anchorIndex = Shown.IndexOf(selected[0]);
     }
 
-    public async Task<ExportResult?> ExportBucketAsync(string targetDir, IProgress<(int Done, int Total)> progress)
+    /// <summary>The bucket shown is copied out to the folder, numbered in its order; the downloads card says how far.</summary>
+    public void ExportBucket(string targetDir)
     {
-        if (CurrentScope is not { Kind: SidebarKind.Bucket } scope) return null;
-        return await _host.Buckets.ExportAsync(scope.Id, targetDir, new ExportOptions(), progress, CancellationToken.None);
+        if (CurrentScope is not { Kind: SidebarKind.Bucket } scope) return;
+        Downloads.AddPlanned(_host.Buckets.PlanExport(scope.Id, targetDir, new ExportOptions()));
     }
+
+    /// <summary>What Download saves: the selected photos and videos, each once.</summary>
+    public List<MediaItem> SelectedItems() => SelectedTiles().Select(t => t.Item).DistinctBy(i => i.Id).ToList();
 
     // ---- search and results ----
 

@@ -135,6 +135,12 @@
                             <TextBlock Text="In the bucket" VerticalAlignment="Center" IsVisible="{Binding InBucket}" />
                         </StackPanel>
                     </Button>
+                    <Button Click="OnDownload" ToolTip.Tip="Save a copy of it to a folder on this computer (Ctrl+S); one in the cloud is downloaded">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <mi:MaterialIcon Kind="TrayArrowDown" />
+                            <TextBlock Text="{Binding Downloads.ButtonText}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="FullScreenButton" ToolTip.Tip="Full screen (F)">
                         <mi:MaterialIcon Kind="Fullscreen" />
                     </Button>

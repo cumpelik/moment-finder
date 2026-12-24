@@ -13,8 +13,11 @@ public static class MediaFiles
     private static Rclone? _rclone;
     private static string? _cacheDir;
     private static readonly SemaphoreSlim Gate = new(3);
-    /// <summary>Somebody waits for these (the viewer): they do not queue behind the background work.</summary>
-    private static readonly SemaphoreSlim WaitedGate = new(3);
+    /// <summary>
+    /// Somebody waits for these (the viewer, Download): they do not queue behind the background work. Six: photos
+    /// come three times faster six at once than one by one (a second of asking before each file's bytes come).
+    /// </summary>
+    private static readonly SemaphoreSlim WaitedGate = new(6);
     /// <summary>Files being fetched now: a second request for one waits for the same download.</summary>
     private static readonly Dictionary<string, Task> Fetching = [];
 

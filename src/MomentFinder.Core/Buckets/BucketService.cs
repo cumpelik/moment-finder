@@ -18,6 +18,9 @@ public sealed record ExportOptions(bool NumberByOrder = true, bool Overwrite = f
 
 public sealed record ExportResult(int Copied, int Skipped, List<string> Errors);
 
+/// <summary>One item of a bucket copied out: the file it becomes, and whether it is there already.</summary>
+public sealed record ExportStep(MediaItem Item, string Target, bool There);
+
 /// <summary>Named baskets of items (a photo book, a slideshow for a party) with their own order.</summary>
 public sealed class BucketService
 {
@@ -155,38 +158,53 @@ public sealed class BucketService
     public async Task<ExportResult> ExportAsync(long bucketId, string targetDir, ExportOptions options,
         IProgress<(int Done, int Total)>? progress, CancellationToken ct)
     {
-        Directory.CreateDirectory(targetDir);
-        var items = _repo.Query(new MediaFilter { BucketId = bucketId });
-        var digits = Math.Max(3, items.Count.ToString().Length);
+        var steps = PlanExport(bucketId, targetDir, options);
         int copied = 0, skipped = 0;
         var errors = new List<string>();
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < items.Count; i++)
+        for (var i = 0; i < steps.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            var item = items[i];
-            var name = options.NumberByOrder ? $"{(i + 1).ToString().PadLeft(digits, '0')}_{item.FileName}" : item.FileName;
-            var target = UniqueTarget(targetDir, name, item.Size, used, options.Overwrite);
+            var step = steps[i];
             try
             {
-                if (!options.Overwrite && File.Exists(target))
+                if (step.There)
                 {
                     skipped++;
                 }
                 else
                 {
-                    await CopyAsync(await Cloud.MediaFiles.LocalPathAsync(item, ct), target, ct);
-                    File.SetLastWriteTimeUtc(target, DateTimeOffset.FromUnixTimeMilliseconds(item.Mtime).UtcDateTime);
+                    await SaveCopy.SaveAsync(step.Item, step.Target, null, ct);
                     copied++;
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or Cloud.RcloneException)
             {
-                errors.Add($"{item.FullPath}: {e.Message}");
+                errors.Add($"{step.Item.FullPath}: {e.Message}");
             }
-            progress?.Report((i + 1, items.Count));
+            progress?.Report((i + 1, steps.Count));
         }
         return new ExportResult(copied, skipped, errors);
+    }
+
+    /// <summary>
+    /// Where each item of the bucket goes in targetDir, in the bucket's order, and which are there already from an
+    /// earlier copy (nothing to do for them). Nothing is copied yet; the folder is made.
+    /// </summary>
+    public List<ExportStep> PlanExport(long bucketId, string targetDir, ExportOptions options)
+    {
+        Directory.CreateDirectory(targetDir);
+        var items = _repo.Query(new MediaFilter { BucketId = bucketId });
+        var digits = Math.Max(3, items.Count.ToString().Length);
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var steps = new List<ExportStep>(items.Count);
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var name = options.NumberByOrder ? $"{(i + 1).ToString().PadLeft(digits, '0')}_{item.FileName}" : item.FileName;
+            var target = UniqueTarget(targetDir, name, item.Size, used, options.Overwrite);
+            steps.Add(new ExportStep(item, target, !options.Overwrite && File.Exists(target)));
+        }
+        return steps;
     }
 
     /// <summary>
@@ -205,13 +223,4 @@ public sealed class BucketService
     }
 
     private static bool IsOtherFile(string path, long size) => File.Exists(path) && new FileInfo(path).Length != size;
-
-    private static async Task CopyAsync(string source, string target, CancellationToken ct)
-    {
-        var tmp = target + ".part";
-        await using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20, true))
-        await using (var output = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, true))
-            await input.CopyToAsync(output, ct);
-        File.Move(tmp, target, true);
-    }
 }

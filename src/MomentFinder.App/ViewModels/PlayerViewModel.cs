@@ -1315,6 +1315,9 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         else _slideTimer.Stop();
     }
 
+    /// <summary>Download in the player: the same downloads as the main window's.</summary>
+    public DownloadsViewModel Downloads => _main.Downloads;
+
     [RelayCommand]
     public void AddToBucket()
     {
