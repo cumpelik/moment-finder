@@ -70,21 +70,37 @@ public sealed class VideoPlayer : IDisposable
     private volatile int _active;
     private int _frameOf;
 
-    /// <summary>Runs a libVLC command after the ones before it, off the UI thread.</summary>
+    /// <summary>
+    /// Dispose was called: its command is the last in the queue. A command after it would reach a libVLC player
+    /// that is gone, which is not an exception but a crash of the whole application (a frame posted to the window
+    /// just before, asking to pause).
+    /// </summary>
+    private volatile bool _closed;
+
+    /// <summary>Runs a libVLC command after the ones before it, off the UI thread. Nothing after Dispose.</summary>
     private void Run(Action command)
     {
         lock (_queueLock)
-            _queue = _queue.ContinueWith(_ =>
+        {
+            if (_closed) return;
+            Enqueue(command);
+        }
+    }
+
+    /// <summary>Under _queueLock.</summary>
+    private void Enqueue(Action command)
+    {
+        _queue = _queue.ContinueWith(_ =>
+        {
+            try
             {
-                try
-                {
-                    command();
-                }
-                catch (Exception e) when (e is VLCException or ObjectDisposedException)
-                {
-                    // A command for a player that is going away.
-                }
-            }, TaskScheduler.Default);
+                command();
+            }
+            catch (Exception e) when (e is VLCException or ObjectDisposedException)
+            {
+                // A command for a player that is going away.
+            }
+        }, TaskScheduler.Default);
     }
 
     private static readonly Lazy<Task> Loading = new(() => Task.Run(() => IsAvailable(out _)));
@@ -133,7 +149,10 @@ public sealed class VideoPlayer : IDisposable
         _player.EndReached += (_, _) =>
         {
             _ended = true;
-            Dispatcher.UIThread.Post(() => Ended?.Invoke());
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_closed) Ended?.Invoke();
+            });
         };
         _player.Buffering += (_, e) =>
         {
@@ -148,7 +167,7 @@ public sealed class VideoPlayer : IDisposable
             Dispatcher.UIThread.Post(() =>
             {
                 // Of the video asked for now, not of one left a moment ago.
-                if (of == _requested) Failed?.Invoke();
+                if (of == _requested && !_closed) Failed?.Invoke();
             });
         };
     }
@@ -158,11 +177,12 @@ public sealed class VideoPlayer : IDisposable
     /// <summary>Raw BGRA pixels of a new frame, on the UI thread; the array is reused, copy what is needed.</summary>
     public event Action<byte[], int, int>? RawFrame;
 
-    public bool IsPlaying => _player.IsPlaying;
+    // Asked from the UI thread, as Dispose is: after it, libVLC is not asked any more.
+    public bool IsPlaying => !_closed && _player.IsPlaying;
     /// <summary>Played to the end: libVLC reports no time any more.</summary>
     public bool IsEnded => _ended;
-    public long TimeMs => _player.Time;
-    public long LengthMs => _player.Length;
+    public long TimeMs => _closed ? 0 : _player.Time;
+    public long LengthMs => _closed ? 0 : _player.Length;
 
     private volatile bool _streamed;
     private volatile bool _buffering;
@@ -308,8 +328,11 @@ public sealed class VideoPlayer : IDisposable
 
     public int Volume
     {
-        get => _player.Volume;
-        set => _player.Volume = Math.Clamp(value, 0, 100);
+        get => _closed ? 0 : _player.Volume;
+        set
+        {
+            if (!_closed) _player.Volume = Math.Clamp(value, 0, 100);
+        }
     }
 
     private Equalizer? _gain;
@@ -399,6 +422,8 @@ public sealed class VideoPlayer : IDisposable
 
     private void PushFrame()
     {
+        // Posted just before Dispose: the window has let this player go.
+        if (_closed) return;
         int frameOf;
         lock (_frameLock)
         {
@@ -487,12 +512,17 @@ public sealed class VideoPlayer : IDisposable
         var player = _player;
         var media = _media;
         // libVLC must stop before the buffer goes away; after the queued commands, so closing the window is instant.
-        Run(() =>
+        lock (_queueLock)
         {
-            player.Stop();
-            player.Dispose();
-            media?.Dispose();
-            _gain?.Dispose();
-        });
+            if (_closed) return;
+            _closed = true;
+            Enqueue(() =>
+            {
+                player.Stop();
+                player.Dispose();
+                media?.Dispose();
+                _gain?.Dispose();
+            });
+        }
     }
 }
