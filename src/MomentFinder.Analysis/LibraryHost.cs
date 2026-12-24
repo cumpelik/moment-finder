@@ -88,7 +88,7 @@ public sealed class LibraryHost : IDisposable
         Activity = new ActivityLog(Db);
         Indexer.Log = Mirrors.Log = Jobs.Log = Sync.Log = Activity;
         People = new PeopleRepository(Db);
-        Views360 = new MomentFinder.Memories.Views360(People, Path.Combine(Paths.CacheDir, "views360"));
+        Views360 = new MomentFinder.Memories.Views360(People, Path.Combine(Paths.CacheDir, "views360")) { Streams = Cloud.Streams };
         Movies = new MomentFinder.Memories.MovieJobs(Paths, Db, new MomentFinder.Memories.MovieRenderer(Repo, People)
         {
             VideoStream = Cloud.Streams.UrlAsync,

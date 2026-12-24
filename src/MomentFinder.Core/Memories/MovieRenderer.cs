@@ -27,8 +27,6 @@ public sealed record MovieSpec
     public string? MusicFolder { get; init; }
     /// <summary>Which pieces of the music are taken (the same number: the same ones).</summary>
     public int Seed { get; init; }
-    /// <summary>A 360 video only in the cloud is downloaded for it (otherwise it is left out, said why).</summary>
-    public bool Prepare360 { get; init; }
     /// <summary>Music against the videos' own sound (MusicBalance).</summary>
     public int MusicBalance { get; init; } = Memories.MusicBalance.Default;
 
@@ -148,7 +146,7 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
             try
             {
                 clips.Add(is360
-                    ? await ViewClipAsync(item, shot, spec.Prepare360, views,
+                    ? await ViewClipAsync(item, shot, views,
                         text => progress?.Report(new MovieProgress(viewsDone, steps, $"{text} ({viewsDone + 1} of {count360})")), ct)
                     : shot.IsVideo ? await VideoClipAsync(item, shot, ct) : await PhotoClipAsync(item, shot, clips.Count, workDir, ct));
             }
@@ -269,9 +267,9 @@ public sealed class MovieRenderer(MediaRepository repo, PeopleRepository people)
     }
 
     /// <summary>A shot of a 360 video: its view (Views360), then treated like any other video.</summary>
-    private async Task<Clip> ViewClipAsync(MediaItem item, MovieShot shot, bool prepare, Views360 views, Action<string> said, CancellationToken ct)
+    private async Task<Clip> ViewClipAsync(MediaItem item, MovieShot shot, Views360 views, Action<string> said, CancellationToken ct)
     {
-        var file = await views.GetAsync(item, shot, prepare, said, ct);
+        var file = await views.GetAsync(item, shot, said, ct);
         var info = await FFmpeg.StreamInfoAsync(file, ct);
         return new Clip
         {

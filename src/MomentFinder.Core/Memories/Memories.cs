@@ -57,11 +57,6 @@ public sealed record MemoriesOptions
     /// and them where nobody else is to be seen, in about this part of the 360 scenes (percent; 0 never).
     /// </summary>
     public int HolderPart { get; init; } = 15;
-    /// <summary>
-    /// 360 videos that are not ready (only in the cloud, without a playing copy) are taken too: a video made of them
-    /// downloads them first. Off: only those that are ready.
-    /// </summary>
-    public bool Prepare360 { get; init; }
 }
 
 public enum ShotKind
@@ -93,11 +88,9 @@ public sealed record Shot(MediaItem Item, int StartMs, int EndMs, double Worth, 
 /// photos of a series of the same view that gave its best one.
 /// </summary>
 /// <param name="LeftOut360">360 photos (not in Memories yet).</param>
-/// <param name="Unready360">360 videos not ready (only in the cloud) and not to be prepared.</param>
 /// <param name="NotLooked360">360 videos here the people analysis has not looked at yet: nobody to follow in them yet.</param>
 /// <param name="Nameless360">360 videos here with people, none of them named: they give only a view ahead.</param>
-public sealed record MemoriesPlan(IReadOnlyList<Shot> Shots, long TotalMs, int LeftOut360, int LeftOutAlike = 0, int Unready360 = 0,
-    int NotLooked360 = 0, int Nameless360 = 0)
+public sealed record MemoriesPlan(IReadOnlyList<Shot> Shots, long TotalMs, int LeftOut360, int LeftOutAlike = 0, int NotLooked360 = 0, int Nameless360 = 0)
 {
     public static readonly MemoriesPlan Empty = new([], 0, 0);
 }

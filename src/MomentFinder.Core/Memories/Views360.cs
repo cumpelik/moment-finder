@@ -19,6 +19,15 @@ public sealed class Views360(PeopleRepository people, string cacheDir)
     /// <summary>The views kept: the least recently used go when there are more.</summary>
     private const long CacheLimit = 6L << 30;
 
+    /// <summary>
+    /// A 360 video in the cloud smaller than this is downloaded whole: reading a shot of it by parts took about as
+    /// much (a 6 s shot of a 152 MB video: 183 MB with the probing, the seam pictures and the reading ahead).
+    /// </summary>
+    public long WholeBelow { get; init; } = 400L << 20;
+
+    /// <summary>The cloud gates: the original of a 360 video in the cloud is read from them as it is cut.</summary>
+    public CloudStreams? Streams { get; init; }
+
     private readonly Dictionary<string, Task<string>> _making = [];
     private readonly Dictionary<string, double> _progress = [];
 
@@ -56,11 +65,12 @@ public sealed class Views360(PeopleRepository people, string cacheDir)
     }
 
     /// <summary>
-    /// The view of a shot, made when it is not there yet: read from the original when it is on this computer
-    /// (sharpest), else from its playing copy, else (prepare) the original is downloaded first. said tells what
-    /// is done (downloading, how far). Throws MovieException when it cannot be made.
+    /// The view of a shot, made when it is not there yet: read from the original (sharpest) when it is on this
+    /// computer, else from the original in the cloud (a small one downloaded whole, of a big one only the shot's
+    /// part: 140 MB for 8 s of a 1.9 GB video), else from its playing copy. said tells what is done. Throws
+    /// MovieException when it cannot be made.
     /// </summary>
-    public Task<string> GetAsync(MediaItem item, MovieShot shot, bool prepare, Action<string>? said, CancellationToken ct)
+    public Task<string> GetAsync(MediaItem item, MovieShot shot, Action<string>? said, CancellationToken ct)
     {
         var path = PathOf(item, shot);
         lock (_making)
@@ -71,7 +81,7 @@ public sealed class Views360(PeopleRepository people, string cacheDir)
             {
                 try
                 {
-                    await MakeAsync(item, shot, prepare, path, said, ct);
+                    await MakeAsync(item, shot, path, said, ct);
                     return path;
                 }
                 finally
@@ -89,19 +99,16 @@ public sealed class Views360(PeopleRepository people, string cacheDir)
         }
     }
 
-    private async Task MakeAsync(MediaItem item, MovieShot shot, bool prepare, string path, Action<string>? said, CancellationToken ct)
+    private async Task MakeAsync(MediaItem item, MovieShot shot, string path, Action<string>? said, CancellationToken ct)
     {
         Cut360.Source? source = null;
         var original = await Task.Run(() => MediaFiles.LocalNow(item), ct);
         if (original != null && File.Exists(original)) source = await Cut360.OriginalAsync(original, ct);
-        else if (Proxy360.Ready(item) is { } copy) source = await Cut360.CopyAsync(copy, ct);
-        else if (prepare && item.Remote != null)
-        {
-            var downloaded = await MediaFiles.LocalPathAsync(item, ct, progress: new Said<Rclone.CopyProgress>(p =>
-                said?.Invoke($"Downloading the 360 video {item.FileName}: {p.Text}")));
+        else if (item.Remote != null && item.Size < WholeBelow && await DownloadAsync(item, said, ct) is { } downloaded)
             source = await Cut360.OriginalAsync(downloaded, ct);
-        }
-        else if (item.Remote != null) throw new MovieException("the 360 video is not ready: it is only in the cloud");
+        else if (item.Remote != null && await FromCloudAsync(item, said, ct) is { } cloud) source = cloud;
+        else if (Proxy360.Ready(item) is { } copy) source = await Cut360.CopyAsync(copy, ct);
+        else if (item.Remote != null) throw new MovieException("the 360 video could not be read from the cloud");
         if (source == null) throw new MovieException("the 360 video does not open");
         Directory.CreateDirectory(cacheDir);
         var name = Who(shot);
@@ -118,6 +125,37 @@ public sealed class Views360(PeopleRepository people, string cacheDir)
             throw new MovieException("its view could not be made: " + (line.Length > 300 ? line[..300] : line));
         }
         Trim();
+    }
+
+    /// <summary>The original downloaded whole (kept in the cache of downloaded files); null when the cloud cannot be reached.</summary>
+    private static async Task<string?> DownloadAsync(MediaItem item, Action<string>? said, CancellationToken ct)
+    {
+        try
+        {
+            return await MediaFiles.LocalPathAsync(item, ct, progress: new Said<Rclone.CopyProgress>(p =>
+                said?.Invoke($"Downloading the 360 video {item.FileName}: {p.Text}")));
+        }
+        catch (Exception e) when (e is RcloneException or IOException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The original in the cloud as a source, read as it is cut: first its end (the camera's motion and calibration)
+    /// and, the first time its camera is seen in this run, a few of its pictures for where the lenses meet (SeamFit).
+    /// Null when the cloud cannot be reached.
+    /// </summary>
+    private async Task<Cut360.Source?> FromCloudAsync(MediaItem item, Action<string>? said, CancellationToken ct)
+    {
+        if (Streams == null) return null;
+        said?.Invoke($"Reading the 360 video {item.FileName} from the cloud");
+        // Small reads far apart (the end, key frames) from the gate that reads only what is asked, the shot from one for cuts.
+        if (await Streams.UrlAsync(item, ct, GateUse.Pieces) is not { } pieces || await Still360.TailAsync(item, pieces, ct) is not { } tail)
+            return null;
+        var ms = item.DurationMs ?? 0;
+        var model = await SeamFit.FitAsync(tail, (share, token) => Still360.LensesAsync(item, pieces, (int)(share * ms), token), ct);
+        return await Streams.UrlAsync(item, ct, GateUse.Cut) is { } url ? await Cut360.CloudAsync(url, tail, model, ct) : null;
     }
 
     /// <summary>

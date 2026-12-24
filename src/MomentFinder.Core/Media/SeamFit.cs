@@ -35,7 +35,17 @@ public static class SeamFit
     /// The lens model of a 360 video with the lenses meeting where they overlap: fitted on its pictures the first
     /// time its camera is seen (a few seconds), as it is afterwards. When nothing could be fitted, the calibration.
     /// </summary>
-    public static async Task<LensModel> FitAsync(string path, CancellationToken ct)
+    public static Task<LensModel> FitAsync(string path, CancellationToken ct) =>
+        FitAsync(path, calibration => FitFileAsync(path, calibration, CancellationToken.None), ct);
+
+    /// <summary>
+    /// As FitAsync, for a video in the cloud: its calibration from its end read already (tail, Still360.TailAsync),
+    /// its pictures as both lenses side by side (lenses: the picture at a share of the video, Still360.LensesAsync).
+    /// </summary>
+    public static Task<LensModel> FitAsync(string tail, Func<double, CancellationToken, Task<string?>> lenses, CancellationToken ct) =>
+        FitAsync(tail, calibration => FitPicturesAsync(lenses, calibration, CancellationToken.None), ct);
+
+    private static async Task<LensModel> FitAsync(string path, Func<LensModel, Task<LensModel>> fit, CancellationToken ct)
     {
         var calibration = Fisheye360.CalibrationOf(path);
         if (Fitted.TryGetValue(calibration, out var known)) return known;
@@ -48,7 +58,7 @@ public static class SeamFit
             if (!Running.TryGetValue(calibration, out task!))
             {
                 if (!Tried.TryAdd(path, true)) return calibration;
-                Running[calibration] = task = Task.Run(() => FitFileAsync(path, calibration, CancellationToken.None));
+                Running[calibration] = task = Task.Run(() => fit(calibration));
             }
         }
         var model = await task.WaitAsync(ct);
@@ -83,6 +93,41 @@ public static class SeamFit
         {
             try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static async Task<LensModel> FitPicturesAsync(Func<double, CancellationToken, Task<string?>> lenses, LensModel calibration,
+        CancellationToken ct)
+    {
+        try
+        {
+            var frames = new List<(float[], float[])>();
+            for (var i = 0; i < Frames; i++)
+            {
+                if (await lenses((i + 0.5) / Frames, ct) is not { } file) continue;
+                var both = RgbImage.Load(file, 2 * Size);
+                if (both.Width != 2 * Size || both.Height != Size) continue;
+                frames.Add((Grey(both, 0), Grey(both, Size)));
+            }
+            return Fit(frames, Size, calibration) ?? calibration;
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or ArgumentException or ImageMagick.MagickException)
+        {
+            return calibration;
+        }
+    }
+
+    /// <summary>The square of a picture from that column on (one lens of both side by side), grey.</summary>
+    private static float[] Grey(RgbImage image, int fromX)
+    {
+        var size = image.Height;
+        var grey = new float[size * size];
+        for (var y = 0; y < size; y++)
+            for (var x = 0; x < size; x++)
+            {
+                var i = (y * image.Width + fromX + x) * 3;
+                grey[y * size + x] = (image.Data[i] + image.Data[i + 1] + image.Data[i + 2]) / 3f;
+            }
+        return grey;
     }
 
     internal static float[] Grey(RgbImage image)

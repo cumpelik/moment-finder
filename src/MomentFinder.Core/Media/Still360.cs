@@ -40,37 +40,9 @@ public static class Still360
     /// </summary>
     public static async Task<Picture?> LoadAsync(MediaItem item, string url, int atMs, IProgress<double>? progress, CancellationToken ct)
     {
-        if (Dir == null) return null;
-        Directory.CreateDirectory(Dir);
-        var key = $"{item.Id}_{item.Size}";
-        var tail = Path.Combine(Dir, key + ".tail");
-        // The time shown is in the name: "{key}_{asked}@{shown}.jpg".
-        var still = Directory.EnumerateFiles(Dir, $"{key}_{atMs}@*.jpg").FirstOrDefault();
         try
         {
-            if (still == null || !File.Exists(tail))
-            {
-                progress?.Report(0.1);
-                // Another moment of a video seen before: its end and its index are here already.
-                byte[]? head = null;
-                long indexEnd = 0;
-                var tailRead = Task.FromResult(true);
-                if (!File.Exists(tail) || !File.Exists(Path.Combine(Dir, key + ".index")))
-                {
-                    var headRead = RangeAsync(url, 0, Edge, ct);
-                    var endRead = RangeAsync(url, null, Edge, ct);
-                    if (await headRead is not (var start, _) || await endRead is not (var end, var length)) return null;
-                    progress?.Report(0.3);
-                    var trailer = Insta360Motion.TailOf(end);
-                    (head, indexEnd) = (start, length - (trailer?.Trailer ?? 0));
-                    if (!File.Exists(tail)) tailRead = SaveTailAsync(url, tail, end, trailer, ct);
-                }
-                var stillRead = still != null ? Task.FromResult<string?>(still) : ReadStillAsync(url, key, atMs, head, indexEnd, progress, ct);
-                await Task.WhenAll(tailRead, stillRead);
-                if (!await tailRead || await stillRead is not { } read) return null;
-                still = read;
-                Trim();
-            }
+            if (await ReadAsync(item, url, atMs, progress, ct) is not var (still, tail)) return null;
             progress?.Report(0.9);
             var shownMs = int.TryParse(Path.GetFileNameWithoutExtension(still).Split('@')[^1], out var ms) ? ms : atMs;
             return await Task.Run(() =>
@@ -92,6 +64,80 @@ public static class Still360
             Console.Error.WriteLine($"360 still of {item.FileName} failed: {e.Message}");
             return null;
         }
+    }
+
+    /// <summary>
+    /// Both lenses at a moment (the key frame nearest to it), side by side, LensSize each: a JPEG in the cache, its
+    /// path; null when it cannot be read. url: the gate that reads only what is asked.
+    /// </summary>
+    public static async Task<string?> LensesAsync(MediaItem item, string url, int atMs, CancellationToken ct)
+    {
+        try
+        {
+            return (await ReadAsync(item, url, atMs, null, ct))?.Still;
+        }
+        catch (Exception e) when (e is IOException or HttpRequestException or UnauthorizedAccessException
+                                       or TaskCanceledException { CancellationToken.IsCancellationRequested: false })
+        {
+            Console.Error.WriteLine($"360 lenses of {item.FileName} failed: {e.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The end of the file with the camera's calibration and motion, saved: Fisheye360 reads it as it would the
+    /// original. Its path; null when it cannot be read. url: the gate that reads only what is asked.
+    /// </summary>
+    public static async Task<string?> TailAsync(MediaItem item, string url, CancellationToken ct)
+    {
+        if (Dir == null) return null;
+        Directory.CreateDirectory(Dir);
+        var tail = Path.Combine(Dir, $"{item.Id}_{item.Size}.tail");
+        if (File.Exists(tail)) return tail;
+        try
+        {
+            if (await RangeAsync(url, null, Edge, ct) is not (var end, _)) return null;
+            return await SaveTailAsync(url, tail, end, Insta360Motion.TailOf(end), ct) ? tail : null;
+        }
+        catch (Exception e) when (e is IOException or HttpRequestException or UnauthorizedAccessException
+                                       or TaskCanceledException { CancellationToken.IsCancellationRequested: false })
+        {
+            Console.Error.WriteLine($"360 end of {item.FileName} failed: {e.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Both lenses at the moment (side by side, in the cache) and the end of the file, read as needed; null when they cannot be.</summary>
+    private static async Task<(string Still, string Tail)?> ReadAsync(MediaItem item, string url, int atMs, IProgress<double>? progress,
+        CancellationToken ct)
+    {
+        if (Dir == null) return null;
+        Directory.CreateDirectory(Dir);
+        var key = $"{item.Id}_{item.Size}";
+        var tail = Path.Combine(Dir, key + ".tail");
+        // The time shown is in the name: "{key}_{asked}@{shown}.jpg".
+        var still = Directory.EnumerateFiles(Dir, $"{key}_{atMs}@*.jpg").FirstOrDefault();
+        if (still != null && File.Exists(tail)) return (still, tail);
+        progress?.Report(0.1);
+        // Another moment of a video seen before: its end and its index are here already.
+        byte[]? head = null;
+        long indexEnd = 0;
+        var tailRead = Task.FromResult(true);
+        if (!File.Exists(tail) || !File.Exists(Path.Combine(Dir, key + ".index")))
+        {
+            var headRead = RangeAsync(url, 0, Edge, ct);
+            var endRead = RangeAsync(url, null, Edge, ct);
+            if (await headRead is not (var start, _) || await endRead is not (var end, var length)) return null;
+            progress?.Report(0.3);
+            var trailer = Insta360Motion.TailOf(end);
+            (head, indexEnd) = (start, length - (trailer?.Trailer ?? 0));
+            if (!File.Exists(tail)) tailRead = SaveTailAsync(url, tail, end, trailer, ct);
+        }
+        var stillRead = still != null ? Task.FromResult<string?>(still) : ReadStillAsync(url, key, atMs, head, indexEnd, progress, ct);
+        await Task.WhenAll(tailRead, stillRead);
+        if (!await tailRead || await stillRead is not { } read) return null;
+        Trim();
+        return (read, tail);
     }
 
     /// <summary>

@@ -437,7 +437,7 @@ public class MemoriesTests
     }
 
     [Fact]
-    public void A360VideoOnlyInTheCloudIsTakenOnlyWhenAskedToPrepareIt()
+    public void A360VideoOnlyInTheCloudIsTakenToo()
     {
         using var p = new People();
         var cloud = p.Lib.Repo.AddSource(SourceKinds.Cloud, Path.Combine(p.Lib.Root, "cache"), "Store", "nowhere:bucket");
@@ -460,18 +460,15 @@ public class MemoriesTests
         var away = Video360(cloud.Id, "VID_away.insv");
         p.Photo("IMG_round.insp", At(2024, 2, 1), p.Eva);
 
+        // The one in the cloud too: only the shot's part of it is read when its view is made.
         var plan = p.Builder.Build(new MemoriesOptions { PersonIds = [p.Eva], MomentSeconds = 30 });
-        var shot = Assert.Single(plan.Shots);
-        Assert.Equal(here, shot.Item.Id);
+        Assert.Equal([here, away], plan.Shots.Select(s => s.Item.Id).Order());
+        var shot = plan.Shots.Single(s => s.Item.Id == here);
         Assert.True(shot.Is360);
         Assert.NotNull(shot.Track);
         // Seen far away (8 % of the height): in a 360 video the view zooms to her.
         Assert.InRange(shot.LengthMs, 9000, 12000);
-        Assert.Equal((1, 1), (plan.Unready360, plan.LeftOut360));
-
-        var all = p.Builder.Build(new MemoriesOptions { PersonIds = [p.Eva], MomentSeconds = 30, Prepare360 = true });
-        Assert.Equal([here, away], all.Shots.Select(s => s.Item.Id).Order());
-        Assert.Equal(0, all.Unready360);
+        Assert.Equal(1, plan.LeftOut360);
     }
 
     [Fact]

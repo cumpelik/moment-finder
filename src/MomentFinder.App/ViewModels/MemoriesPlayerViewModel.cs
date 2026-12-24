@@ -121,7 +121,6 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
         _queue = new PlayQueue<Shot>(shots, s => s.Is360);
         _main = main;
         _views = main.Views360;
-        _prepare360 = main.Memories.Prepare360;
         _volume = main.Volume;
         _front = StageA;
         _back = StageB;
@@ -142,7 +141,6 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
     // ---- the views of 360 videos ----
 
     private readonly Views360 _views;
-    private readonly bool _prepare360;
     /// <summary>Views that could not be made: not tried again in this show.</summary>
     private readonly HashSet<Shot> _noView = new(ReferenceEqualityComparer.Instance);
 
@@ -165,7 +163,7 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
             }
             try
             {
-                await _views.GetAsync(next.Item, MovieShot.Of(next), _prepare360, null, _closing.Token);
+                await _views.GetAsync(next.Item, MovieShot.Of(next), null, _closing.Token);
                 Log($"view made: {next.Item.FileName} {next.StartMs}");
             }
             catch (OperationCanceledException)
@@ -549,7 +547,7 @@ public sealed partial class MemoriesPlayerViewModel : ObservableObject, IDisposa
             try
             {
                 await VideoPlayer.LoadAsync();
-                path = await _views.GetAsync(shot.Item, MovieShot.Of(shot), _prepare360, null, _closing.Token);
+                path = await _views.GetAsync(shot.Item, MovieShot.Of(shot), null, _closing.Token);
                 startMs = 0;
             }
             catch (Exception e) when (e is MovieException or IOException or RcloneException or OperationCanceledException or InvalidOperationException)

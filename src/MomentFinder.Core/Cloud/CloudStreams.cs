@@ -42,18 +42,17 @@ public sealed class CloudStreams : IDisposable
     /// The address the item plays from; null when it cannot be served (no rclone, the gate does not start): the
     /// caller downloads the file then, as before.
     /// <para>
-    /// Pieces: for a few small reads at places far apart (a still of a 360 video: its index, two key frames), from a
-    /// gate of their own that reads only what is asked. The player's gate reads 64 MB ahead of every place, and
-    /// those downloads held each next small read up by seconds.
+    /// Each use (GateUse) has gates of its own: the player's reads 64 MB ahead of every place, and those downloads
+    /// held each next small read of a still up by seconds, and made a cut of 8 s read 226 MB instead of 157.
     /// </para>
     /// </summary>
-    public Task<string?> UrlAsync(MediaItem item, CancellationToken ct) => UrlAsync(item, ct, pieces: false);
+    public Task<string?> UrlAsync(MediaItem item, CancellationToken ct) => UrlAsync(item, ct, GateUse.Play);
 
     /// <inheritdoc cref="UrlAsync(MediaItem, CancellationToken)"/>
-    public async Task<string?> UrlAsync(MediaItem item, CancellationToken ct, bool pieces)
+    public async Task<string?> UrlAsync(MediaItem item, CancellationToken ct, GateUse use)
     {
         if (item.SourceRemote is not { } remote || !Rclone.IsAvailable) return null;
-        var key = pieces ? remote + "\n" + nameof(pieces) : remote;
+        var key = use == GateUse.Play ? remote : remote + "\n" + use;
         Task<Gate?> starting;
         lock (_gates)
         {
@@ -63,7 +62,7 @@ public sealed class CloudStreams : IDisposable
             else
             {
                 if (_failed.TryGetValue(key, out var at) && DateTime.UtcNow - at < TimeSpan.FromSeconds(30)) return null;
-                _gates[key] = starting = Task.Run(() => StartAsync(remote, key, pieces));
+                _gates[key] = starting = Task.Run(() => StartAsync(remote, key, use));
             }
         }
         var gate = await starting.WaitAsync(ct);
@@ -71,7 +70,7 @@ public sealed class CloudStreams : IDisposable
         return gate.BaseUrl + string.Join('/', item.RelPath.Split('/').Select(Uri.EscapeDataString));
     }
 
-    private async Task<Gate?> StartAsync(string remote, string key, bool pieces)
+    private async Task<Gate?> StartAsync(string remote, string key, GateUse use)
     {
         try
         {
@@ -92,7 +91,7 @@ public sealed class CloudStreams : IDisposable
         string[] parallel = [];
         try
         {
-            if (!pieces && await _rclone.VersionAsync(CancellationToken.None) >= new Version(1, 68))
+            if (use != GateUse.Pieces && await _rclone.VersionAsync(CancellationToken.None) >= new Version(1, 68))
                 parallel = ["--vfs-read-chunk-streams", "8", "--vfs-read-chunk-size", "1M"];
         }
         catch (RcloneException)
@@ -103,14 +102,18 @@ public sealed class CloudStreams : IDisposable
         {
             var port = FreePort();
             var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-            // Each folder its own cache: two gates must not write the same file.
-            var cache = Path.Combine(_cacheDir, Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(remote)))[..12]);
-            string[] reading = pieces
+            // Each gate its own cache: two gates must not write the same file.
+            var cache = Path.Combine(_cacheDir, Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..12]);
+            string[] kept = ["--vfs-cache-mode", "full", "--cache-dir", cache, "--vfs-cache-max-size", "2G", "--vfs-cache-max-age", "24h"];
+            string[] reading = use switch
+            {
                 // Only what is asked, nothing kept (the caller keeps what it needs).
-                ? ["--vfs-cache-mode", "off", "--buffer-size", "0"]
+                GateUse.Pieces => ["--vfs-cache-mode", "off", "--buffer-size", "0"],
+                // What was read is kept (the sound of a cut is read once more), nothing far ahead: a cut ends there.
+                GateUse.Cut => [.. kept, "--vfs-read-ahead", "0", "--buffer-size", "8M", .. parallel],
                 // What was read is kept on the disk, and read ahead of the player.
-                : ["--vfs-cache-mode", "full", "--cache-dir", cache, "--vfs-cache-max-size", "2G", "--vfs-cache-max-age", "24h",
-                   "--vfs-read-ahead", "64M", "--buffer-size", "16M", .. parallel];
+                _ => [.. kept, "--vfs-read-ahead", "64M", "--buffer-size", "16M", .. parallel],
+            };
             Process process;
             try
             {
@@ -289,4 +292,15 @@ internal static class ChildProcesses
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+}
+
+/// <summary>What a gate of CloudStreams is read for.</summary>
+public enum GateUse
+{
+    /// <summary>A player: from a place on, kept and read far ahead.</summary>
+    Play,
+    /// <summary>A few small reads at places far apart (a still of a 360 video: its index, two key frames): only what is asked.</summary>
+    Pieces,
+    /// <summary>A part of a video read once through (a cut of a 360 video): kept, little ahead.</summary>
+    Cut,
 }

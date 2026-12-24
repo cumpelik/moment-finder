@@ -83,15 +83,6 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         var flat = items.Where(i => i.IsVideo || !Fisheye360.IsDualFisheye(i.RelPath)).ToList();
         var leftOut = items.Count - flat.Count;
         flat = OnePerFile(flat);
-        // A 360 video only in the cloud (without its playing copy) is downloaded whole for a video made of it: only
-        // when that was asked for.
-        var unready = 0;
-        if (!o.Prepare360)
-        {
-            var ready = flat.Where(i => !(i.IsVideo && Fisheye360.IsDualFisheye(i.RelPath)) || Ready360(i)).ToList();
-            unready = flat.Count - ready.Count;
-            flat = ready;
-        }
 
         var shots = new List<Shot>();
         var alike = 0;
@@ -195,7 +186,7 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
         }
 
         var chosen = Choose(shots, o, seed);
-        return new MemoriesPlan(chosen, chosen.Sum(s => (long)s.LengthMs), leftOut, alike, unready, notLooked.Count, nameless);
+        return new MemoriesPlan(chosen, chosen.Sum(s => (long)s.LengthMs), leftOut, alike, notLooked.Count, nameless);
     }
 
     /// <summary>
@@ -224,10 +215,6 @@ public sealed class MemoriesBuilder(MediaRepository repo, PeopleRepository peopl
     /// </summary>
     internal static (int Least, int Most) MomentLengths(long mediaId, int startMs, int minMs, int maxMs) =>
         (Varied(mediaId, startMs, minMs, minMs + (maxMs - minMs) / 3), Varied(mediaId, startMs + 1, (minMs + maxMs) / 2, maxMs));
-
-    /// <summary>A 360 video can be cut now: its original is on this computer, or its playing copy.</summary>
-    private static bool Ready360(MediaItem item) =>
-        Cloud.MediaFiles.LocalNow(item) is { } path && File.Exists(path) || Proxy360.Ready(item) != null;
 
     /// <summary>
     /// A person in a 360 video: worth a little less than a moment of a video made of them (the camera was not

@@ -662,7 +662,7 @@ public class PeopleTests
         Assert.Empty(lib.Repo.CountBySource());
         Assert.Equal(0, lib.Repo.Stats(1).Total);
         Assert.Empty(new Buckets.BucketService(lib.Db, lib.Repo).List());
-        Assert.Empty(new Cloud.CloudService(lib.Paths, lib.Db, lib.Repo).Mirrors());
+        // The mirrors: CloudTests (a cloud service sets up the cloud files of the whole app, one test at a time).
         Assert.Equal(0, new EventBuilder(lib.Db).Rebuild());
         new IdentityService(repo).Recompute();
     }

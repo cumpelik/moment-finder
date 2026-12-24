@@ -36,6 +36,16 @@ public static class Cut360
         return new Source(path, true, info.Width, info.Height, info.FullRange, info.HasAudio, await SeamFit.FitAsync(path, ct), Fisheye360.MotionOf(path));
     }
 
+    /// <summary>
+    /// The original in the cloud, read from its address as it is cut (only that part comes, not the gigabytes of the
+    /// whole video). tail: its end saved (Still360.TailAsync, the camera's motion), model: its lenses (SeamFit).
+    /// </summary>
+    public static async Task<Source?> CloudAsync(string url, string tail, LensModel model, CancellationToken ct)
+    {
+        if (await FFmpeg.ProbeStreamsAsync(url, ct) is not { Width: > 0 } info) return null;
+        return new Source(url, true, info.Width, info.Height, info.FullRange, info.HasAudio, model, Fisheye360.MotionOf(tail));
+    }
+
     /// <summary>The playing copy (leveled already) as a source.</summary>
     public static async Task<Source?> CopyAsync(string path, CancellationToken ct)
     {

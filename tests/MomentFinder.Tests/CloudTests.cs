@@ -107,6 +107,13 @@ public class CloudTests
     }
 
     [Fact]
+    public void ANewLibraryHasNoMirrors()
+    {
+        using var lib = new TestLibrary();
+        Assert.Empty(new CloudService(lib.Paths, lib.Db, lib.Repo).Mirrors());
+    }
+
+    [Fact]
     public void JoinRemotePaths()
     {
         Assert.Equal("mlx:Family", CloudService.Join("mlx:", "Family"));

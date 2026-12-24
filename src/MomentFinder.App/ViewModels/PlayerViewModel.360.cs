@@ -275,7 +275,7 @@ public sealed partial class PlayerViewModel
         Media.Still360.Picture? picture = null;
         try
         {
-            if (await _main.Streams.UrlAsync(item, loading.Token, pieces: true) is { } url)
+            if (await _main.Streams.UrlAsync(item, loading.Token, Cloud.GateUse.Pieces) is { } url)
                 picture = await Media.Still360.LoadAsync(item, url, at, new Progress<double>(p => { if (version == _loadVersion) CreepTo(p); }), loading.Token);
         }
         catch (OperationCanceledException)

@@ -332,7 +332,6 @@ public sealed partial class MemoriesViewModel : ObservableObject
         PhotoSeconds = Math.Max(1, PhotoSeconds),
         MomentSeconds = Math.Max(3, MomentSeconds),
         MinMomentSeconds = Math.Clamp(MinMomentSeconds, 1, Math.Max(3, MomentSeconds)),
-        Prepare360 = Prepare360,
         HolderPart = Math.Clamp(HolderPart, 0, 100),
     };
 
@@ -364,7 +363,6 @@ public sealed partial class MemoriesViewModel : ObservableObject
         if (version != _version) return;
         Working = false;
         _leftOut360 = plan.LeftOut360;
-        _unready360 = plan.Unready360;
         _notLooked360 = plan.NotLooked360;
         _nameless360 = plan.Nameless360;
         _leftOutAlike = plan.LeftOutAlike;
@@ -373,7 +371,6 @@ public sealed partial class MemoriesViewModel : ObservableObject
     }
 
     private int _leftOut360;
-    private int _unready360;
     private int _notLooked360;
     private int _nameless360;
     private int _leftOutAlike;
@@ -392,7 +389,6 @@ public sealed partial class MemoriesViewModel : ObservableObject
         var notes = new List<string>();
         if (_leftOutAlike > 0) notes.Add($"of photos of the same view the best one: {Format.Count(_leftOutAlike, "look-alike", "look-alikes")} left out");
         if (_leftOut360 > 0) notes.Add($"{Format.Count(_leftOut360, "360 photo", "360 photos")} left out");
-        if (_unready360 > 0) notes.Add($"{Format.Count(_unready360, "360 video is", "360 videos are")} not ready, only in the cloud");
         if (_notLooked360 > 0)
             notes.Add($"in {Format.Count(_notLooked360, "360 video", "360 videos")} the people are not looked for yet (What is going on says how far): " +
                       (Who.Count == 0 ? "a view ahead until then" : "nobody to follow in them yet"));
@@ -444,16 +440,6 @@ public sealed partial class MemoriesViewModel : ObservableObject
         LeftOutText = "";
         if (shots.Count > 0) PlayRequested?.Invoke(shots);
     }
-
-    // ---- 360 videos ----
-
-    /// <summary>
-    /// 360 videos that are not ready (only in the cloud, no playing copy on this computer) are taken too: a video
-    /// made of them downloads them first (gigabytes, slow). Off: only the ready ones.
-    /// </summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ReadyOnly360))] private bool _prepare360;
-    public bool ReadyOnly360 { get => !Prepare360; set { if (value) Prepare360 = false; } }
-    partial void OnPrepare360Changed(bool value) => Changed();
 
     // ---- making a video of it ----
 
@@ -573,7 +559,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         var file = Path.Combine(MoviesFolder, name + ".mp4");
         for (var n = 2; File.Exists(file) || Movies.Rows.Any(r => r.Open && r.OutFile == file); n++)
             file = Path.Combine(MoviesFolder, $"{name} ({n}).mp4");
-        var spec = MovieSpec.Of(shots) with { Title = title, MusicFolder = HasMusic ? MusicFolder : null, Seed = Environment.TickCount, Prepare360 = Prepare360,
+        var spec = MovieSpec.Of(shots) with { Title = title, MusicFolder = HasMusic ? MusicFolder : null, Seed = Environment.TickCount,
             MusicBalance = MusicBalance };
         var work = _host.Movies.NewWorkDir();
         if (title.Length > 0)
@@ -619,7 +605,6 @@ public sealed partial class MemoriesViewModel : ObservableObject
         PhotoSeconds = o.PhotoSeconds;
         MomentSeconds = o.MomentSeconds;
         MinMomentSeconds = o.MinMomentSeconds;
-        Prepare360 = o.Prepare360;
         HolderPart = o.HolderPart;
         _savedPlace = (o.SourceId, o.Folder ?? "");
         _savedFolders = o.Folders;
