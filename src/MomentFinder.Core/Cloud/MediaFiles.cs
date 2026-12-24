@@ -27,8 +27,15 @@ public static class MediaFiles
         _localTwin = localTwin;
     }
 
-    /// <summary>Gigabytes the cloud cache may use; the least recently used files go first.</summary>
-    public static double CacheLimitGb { get; set; } = 10;
+    /// <summary>
+    /// Gigabytes the cloud cache may use; the least recently used files go first. Unset: half of what the disk could
+    /// give it (its free space and the cache itself, less what stays free), at least MinCacheGb. A fixed 10 GB was
+    /// less than the originals of one trip with a 360 camera, so every video made of them downloaded them again.
+    /// </summary>
+    public static double? CacheLimitGb { get; set; }
+
+    private const double MinCacheGb = 10;
+    private const long Gigabyte = 1L << 30;
 
     public static bool IsLocal(MediaItem item) => item.Remote == null || IsCached(item);
 
@@ -160,7 +167,6 @@ public static class MediaFiles
         if (_cacheDir == null || !Directory.Exists(_cacheDir)) return long.MaxValue;
         lock (Trimming)
         {
-            var limit = (long)(CacheLimitGb * 1024 * 1024 * 1024);
             string[] busy;
             lock (Fetching) busy = [.. Fetching.Keys];
             var kept = KeptFiles?.Invoke() ?? new HashSet<string>();
@@ -169,6 +175,9 @@ public static class MediaFiles
             var files = all.Where(f => !kept.Contains(f.FullName)).ToList();
             var total = files.Sum(f => f.Length);
             var free = FreeSpace();
+            var least = (long)(MinCacheGb * Gigabyte);
+            var limit = CacheLimitGb is { } gb ? (long)(gb * Gigabyte)
+                : free == long.MaxValue ? least : Math.Max(least, (total + free - KeepFree) / 2);
             foreach (var f in files)
             {
                 // A part file (rclone's, or the download's before it gets its name): being written for a download

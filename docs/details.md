@@ -271,7 +271,8 @@ One string (Settings, Show my recovery string) holds the way to that storage and
 On a second or new computer, paste it (Settings, Your library on this computer too, also offered by an empty
 library): the library is copied there in the background (the main window shows how far, it goes on after a
 restart) and opens at the next start, as it was. Folders that are not on that computer are browsed from the cloud,
-files fetched into a size-limited cache when opened. Whoever has the string gets into the storage.
+files fetched into a cache when opened (half of what the disk has free, at least 10 GB; the least recently used go
+first). Whoever has the string gets into the storage.
 
 ## One library for the family
 

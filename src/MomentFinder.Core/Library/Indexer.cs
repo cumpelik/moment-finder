@@ -840,9 +840,9 @@ public sealed class Indexer : IDisposable
     /// </summary>
     private static List<Task> FetchAhead(List<MediaItem> batch, Func<MediaItem, bool> needsFile, CancellationToken ct, bool hurry = false)
     {
-        // Not more than half the cache ahead: 24 videos of a 360 camera are 100 GB, and the cache would throw the
-        // first ones out again before they were looked at.
-        var room = (long)(Cloud.MediaFiles.CacheLimitGb * 1024 * 1024 * 1024 / 2);
+        // Not more than 5 GB ahead: 24 videos of a 360 camera are 100 GB, and a small cache would throw the first
+        // ones out again before they were looked at.
+        const long room = 5L << 30;
         long coming = 0;
         return batch.Select(item => item.Remote == null || !needsFile(item) || (coming += item.Size) > room
             ? Task.CompletedTask
