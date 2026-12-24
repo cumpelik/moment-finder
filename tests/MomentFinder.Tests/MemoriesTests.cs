@@ -1,11 +1,16 @@
 using Dapper;
+using MomentFinder.Cloud;
 using MomentFinder.Library;
 using MomentFinder.Memories;
 using MomentFinder.People;
 
 namespace MomentFinder.Tests;
 
-/// <summary>What to show for a choice of people, place and years: the photos, the moments, and what fits the asked length.</summary>
+/// <summary>
+/// What to show for a choice of people, place and years: the photos, the moments, and what fits the asked length. One
+/// at a time with the cloud tests: a video in the cloud is looked for through the app's one shared cloud setup.
+/// </summary>
+[Collection("Cloud")]
 public class MemoriesTests
 {
     private static long At(int year, int month, int day, int hour = 12) =>
@@ -33,6 +38,10 @@ public class MemoriesTests
         }
 
         public MemoriesBuilder Builder => new(Lib.Repo, Repo);
+
+        /// <summary>This library's cloud setup: the one a cloud test left behind points to a library already deleted.</summary>
+        public void OwnCloudSetup() =>
+            MediaFiles.Configure(new Rclone(Path.Combine(Lib.Root, "rclone.conf")), Path.Combine(Lib.Root, "cache"), Lib.Repo.LocalTwinPath);
 
         public long Photo(string name, long takenAt, params long[] persons)
         {
@@ -441,6 +450,7 @@ public class MemoriesTests
     {
         using var p = new People();
         var cloud = p.Lib.Repo.AddSource(SourceKinds.Cloud, Path.Combine(p.Lib.Root, "cache"), "Store", "nowhere:bucket");
+        p.OwnCloudSetup();
         long Video360(long source, string name)
         {
             using var c = p.Lib.Db.Open();
@@ -519,6 +529,7 @@ public class MemoriesTests
     {
         using var p = new People();
         var cloud = p.Lib.Repo.AddSource(SourceKinds.Cloud, Path.Combine(p.Lib.Root, "cache"), "Store", "nowhere:bucket");
+        p.OwnCloudSetup();
         using (var c = p.Lib.Db.Open())
         {
             foreach (var source in new[] { cloud.Id, p.Source.Id })
