@@ -102,7 +102,7 @@ public static class MediaFiles
                     try
                     {
                         // Prepared for watching (hurry): a few connections, the user waits for it in the evening.
-                        await _rclone.DownloadAsync(item.Remote!, item.FullPath, progress, ct, waited ? 8 : hurry ? 4 : 1);
+                        await _rclone.DownloadAsync(item.Remote!, item.FullPath, progress, ct, waited ? 24 : hurry ? 4 : 1);
                     }
                     catch (RcloneException e) when (e.Message.Contains("not enough space on the disk", StringComparison.OrdinalIgnoreCase) ||
                                                     e.Message.Contains("no space left on device", StringComparison.OrdinalIgnoreCase))

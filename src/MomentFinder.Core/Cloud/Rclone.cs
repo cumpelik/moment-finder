@@ -368,7 +368,9 @@ public sealed partial class Rclone
     /// <summary>
     /// One file; with progress, from rclone's statistics (a large file says how far it is). Streams above one fetch
     /// parts of the file at once: one connection to IDrive e2 gives 5-11 MB/s and sometimes stalls for seconds
-    /// (13 MB in 0.7-4.5 s), eight give 13 MB in 0.7-1.4 s.
+    /// (13 MB in 0.7-4.5 s), eight give 13 MB in 0.7-1.4 s. The parts are small (rclone 1.64 and newer): with its own
+    /// 64 MB parts a video of 132 MB had only two of them, so two streams ran whatever was asked (4 MB/s on a line of
+    /// 30); 24 streams of 4 MB parts took 20 MB/s (133 MB in 6-7 s instead of 30-36, 790 MB in 36 s instead of 64).
     /// </summary>
     public async Task DownloadAsync(string remoteFile, string localPath, IProgress<CopyProgress>? progress, CancellationToken ct,
         int streams = 1)
@@ -377,7 +379,17 @@ public sealed partial class Rclone
         var tmp = localPath + ".part";
         List<string> args = ["copyto", remoteFile, tmp];
         if (streams > 1)
+        {
             args.AddRange(["--multi-thread-cutoff", "1M", "--multi-thread-streams", streams.ToString(CultureInfo.InvariantCulture)]);
+            try
+            {
+                if (await VersionAsync(ct) >= new Version(1, 64)) args.AddRange(["--multi-thread-chunk-size", "4M"]);
+            }
+            catch (RcloneException)
+            {
+                // Unknown version: the flags every version knows.
+            }
+        }
         if (progress == null) await RunAsync(args, ct);
         else
             await RunAsync([.. args, "--stats", "1s", "--stats-one-line", "--stats-log-level", "NOTICE"], ct, line =>
