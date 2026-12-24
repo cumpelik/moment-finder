@@ -956,7 +956,7 @@ public partial class MainWindow : Window
     {
         if (_vm == null) return;
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "The folder with your music" });
-        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) _vm.Memories.MusicFolder = path;
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) _vm.Memories.ChooseMusic(path);
     }
 
     /// <summary>A folder among several chosen together: its menu offers the memories of all of them.</summary>

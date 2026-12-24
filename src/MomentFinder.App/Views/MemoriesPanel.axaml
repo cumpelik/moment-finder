@@ -35,6 +35,13 @@
         <Style Selector="Border.person TextBlock">
             <Setter Property="Foreground" Value="White" />
         </Style>
+        <!-- The music: blue while it plays, grey while it is off -->
+        <Style Selector="StackPanel.music">
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource MutedForegroundBrush}" />
+        </Style>
+        <Style Selector="StackPanel.music.on">
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource SelectionBrush}" />
+        </Style>
         <!-- Taking a shot out: in the corner of the tile under the mouse -->
         <Style Selector="Button.takeout">
             <Setter Property="IsVisible" Value="False" />
@@ -167,11 +174,22 @@
                 <!-- The music under the show and under the videos made: a folder set once -->
                 <TextBlock Grid.Row="6" Classes="label" Text="Music" />
                 <WrapPanel Grid.Row="6" Grid.Column="1" Margin="0,3">
-                    <TextBlock Classes="muted" Text="{Binding MusicText}" VerticalAlignment="Center" MaxWidth="520" TextTrimming="PrefixCharacterEllipsis"
-                               ToolTip.Tip="{Binding MusicText}" Margin="0,0,10,0" />
-                    <Button Click="OnChooseMusic" Content="Choose a folder..." Margin="0,0,8,0"
+                    <StackPanel Orientation="Horizontal" Spacing="6" Classes="music" Classes.on="{Binding HasMusic}" VerticalAlignment="Center" Margin="0,0,6,0">
+                        <mi:MaterialIcon Kind="MusicNote" IsVisible="{Binding HasMusic}" />
+                        <mi:MaterialIcon Kind="MusicNoteOff" IsVisible="{Binding !HasMusic}" />
+                        <TextBlock Text="{Binding MusicText}" VerticalAlignment="Center" MaxWidth="520" TextTrimming="PrefixCharacterEllipsis"
+                                   ToolTip.Tip="{Binding MusicText}" />
+                    </StackPanel>
+                    <Button Classes="icon" Click="OnChooseMusic" IsVisible="{Binding HasMusicFolder}" Margin="0,0,8,0" VerticalAlignment="Center"
+                            ToolTip.Tip="Another folder with music (mp3, m4a, flac, ogg, wav)">
+                        <mi:MaterialIcon Kind="FolderMusicOutline" />
+                    </Button>
+                    <Button Click="OnChooseMusic" Content="Choose a folder..." IsVisible="{Binding !HasMusicFolder}" Margin="4,0,8,0"
                             ToolTip.Tip="A folder with music (mp3, m4a, flac, ogg, wav): pieces of it play under the show and under every video you make, quieter while a video has its own sound" />
-                    <Button Command="{Binding NoMusicCommand}" Content="No music" IsVisible="{Binding HasMusic}" Margin="0,0,18,0" />
+                    <Button Command="{Binding NoMusicCommand}" Content="Turn music off" IsVisible="{Binding HasMusic}" Margin="0,0,18,0"
+                            ToolTip.Tip="The show and the videos you make keep only their own sound; the folder stays for later" />
+                    <Button Command="{Binding TurnMusicOnCommand}" Content="Turn music on" IsVisible="{Binding CanTurnMusicOn}" Margin="0,0,18,0"
+                            ToolTip.Tip="Pieces from the folder play under the show and under every video you make" />
                     <CheckBox IsChecked="{Binding PlayMusic}" Content="Also while playing here" IsVisible="{Binding HasMusic}" VerticalAlignment="Center"
                               Margin="0,0,22,0" ToolTip.Tip="Off: the music is only in the videos you make. The show has the same switch in its bar." />
                     <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasMusic}" VerticalAlignment="Center"

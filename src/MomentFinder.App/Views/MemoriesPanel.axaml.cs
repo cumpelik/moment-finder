@@ -36,7 +36,7 @@ public partial class MemoriesPanel : UserControl
 
     private async void OnChooseMusic(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        if (await ChooseFolderAsync("The folder with your music") is { } folder && DataContext is MemoriesViewModel vm) vm.MusicFolder = folder;
+        if (await ChooseFolderAsync("The folder with your music") is { } folder && DataContext is MemoriesViewModel vm) vm.ChooseMusic(folder);
     }
 
     private async void OnChooseMoviesFolder(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

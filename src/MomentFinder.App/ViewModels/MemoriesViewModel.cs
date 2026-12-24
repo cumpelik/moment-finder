@@ -77,6 +77,7 @@ public sealed partial class MemoriesViewModel : ObservableObject
         Thumbnails = thumbnails;
         Movies = movies;
         _musicFolder = host.Db.GetSetting("music_folder") ?? "";
+        _musicOff = host.Db.GetSetting("music_off") == "1";
         _playMusic = host.Db.GetSetting("memories_music") != "0";
         _musicBalance = int.TryParse(host.Db.GetSetting("music_balance"), out var balance) ? Math.Clamp(balance, 0, 100) : Memories.MusicBalance.Default;
         _moviesFolder = host.Db.GetSetting("movies_folder") is { Length: > 0 } chosen ? chosen : DefaultMoviesFolder();
@@ -496,16 +497,35 @@ public sealed partial class MemoriesViewModel : ObservableObject
         names.Count <= 1 ? string.Concat(names) : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1];
 
     /// <summary>A folder with music; pieces of it play under the show and under a video. Chosen once, used every time.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasMusic), nameof(MusicText))] private string _musicFolder;
-    public bool HasMusic => MusicFolder.Length > 0;
-    public string MusicText => !HasMusic ? "No music"
-        : MovieRenderer.MusicIn(MusicFolder) is { Count: > 0 } pieces ? $"{MusicFolder}  ({Format.Count(pieces.Count, "piece", "pieces")})"
-        : $"{MusicFolder}  (no music in it: mp3, m4a, flac, ogg, wav)";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasMusic), nameof(HasMusicFolder), nameof(CanTurnMusicOn), nameof(MusicText))] private string _musicFolder;
+
+    /// <summary>Turned off: the folder stays chosen, so turning it on again needs no new choice.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasMusic), nameof(CanTurnMusicOn), nameof(MusicText))] private bool _musicOff;
+
+    public bool HasMusicFolder => MusicFolder.Length > 0;
+    public bool HasMusic => HasMusicFolder && !MusicOff;
+    public bool CanTurnMusicOn => HasMusicFolder && MusicOff;
+    public string MusicText => !HasMusicFolder ? "Off: only the videos' own sound"
+        : MusicOff ? $"Off, the folder stays: {MusicFolder}"
+        : MovieRenderer.MusicIn(MusicFolder) is { Count: > 0 } pieces ? $"On, from {MusicFolder}  ({Format.Count(pieces.Count, "piece", "pieces")})"
+        : $"On, but {MusicFolder} has no music in it (mp3, m4a, flac, ogg, wav)";
 
     partial void OnMusicFolderChanged(string value) => _host.Db.SetSettingSoon("music_folder", value);
 
+    /// <summary>A folder chosen, even the same one again: the music is on.</summary>
+    public void ChooseMusic(string folder)
+    {
+        MusicFolder = folder;
+        MusicOff = false;
+    }
+
+    partial void OnMusicOffChanged(bool value) => _host.Db.SetSettingSoon("music_off", value ? "1" : "0");
+
     [RelayCommand]
-    private void NoMusic() => MusicFolder = "";
+    private void NoMusic() => MusicOff = true;
+
+    [RelayCommand]
+    private void TurnMusicOn() => MusicOff = false;
 
     /// <summary>The music plays under the show here too, not only in the videos made (the show's bar has the same switch).</summary>
     [ObservableProperty] private bool _playMusic;
