@@ -429,7 +429,15 @@ public sealed partial class ActivityViewModel : ObservableObject
             Waiting(_backups, string.Join(" ", parts), _backupPlan.Attention.Length > 0);
         }
 
-        if (_syncEnabled)
+        if (_syncEnabled && !_sync.Paused && _host.Sync.CatchingUp is { } catchUp)
+        {
+            _sync.Detail = $"Changes made while this computer was off: {catchUp.Done:N0} of {catchUp.Total:N0}. New folders show as they come.";
+            _sync.ProgressKnown = true;
+            _sync.Percent = 100.0 * catchUp.Done / catchUp.Total;
+            _sync.Attention = false;
+            now.Add(_sync);
+        }
+        else if (_syncEnabled)
         {
             var error = _host.Sync.LastError;
             var last = _host.Sync.LastSync is { } at ? $" The last one at {at.LocalDateTime.ToString("H:mm", CultureInfo.CurrentCulture)}." : "";

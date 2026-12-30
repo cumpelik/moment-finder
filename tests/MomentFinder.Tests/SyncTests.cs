@@ -235,6 +235,77 @@ public class SyncTests
     }
 
     [Fact]
+    public async Task AComputerThatWasOffForWeeksCatchesUpAndShowsNewFoldersOnTheWay()
+    {
+        Assert.SkipUnless(Cloud.Rclone.IsAvailable, "rclone is not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var cloudDir = Path.Combine(Path.GetTempPath(), "momentfinder-shared-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(cloudDir);
+        try
+        {
+            using var a = new TestLibrary();
+            using var b = new TestLibrary();
+            var syncA = await SharedAsync(a, cloudDir, ct);
+            var syncB = await SharedAsync(b, cloudDir, ct);
+            new PeopleRepository(a.Db).CreatePerson("Eva");
+            await syncA.RunAsync(ct);
+            await syncB.RunAsync(ct);
+
+            // The other computer went on for weeks: more files of changes than come in one go, a new folder early among them.
+            var journal = Path.GetDirectoryName(Directory.EnumerateFiles(cloudDir, "*.jsonl.gz", SearchOption.AllDirectories)
+                .First(f => f.Replace('\\', '/').Contains($"/journal/{a.Db.Device.Id}/")))!;
+            var eva = Uid(a, "person", new PeopleRepository(a.Db).FindPerson("Eva")!.Id);
+            const int files = 260;
+            void Write(int i)
+            {
+                var hlc = a.Db.Facts.Now();
+                var lines = new List<string> { System.Text.Json.JsonSerializer.Serialize(new { O = Keys.Person(eva), F = "name", V = $"Eva {i}", H = hlc }) };
+                if (i == 10)
+                    lines.Add(System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        O = Keys.Folder("f00d"), F = "def", V = new FolderDef("Ski", "mlxxxxxxxx:ski", FolderDef.Shared, null, null).ToJson(), H = hlc,
+                    }));
+                using var w = new StreamWriter(new System.IO.Compression.GZipStream(File.Create(Path.Combine(journal, hlc + ".jsonl.gz")),
+                    System.IO.Compression.CompressionLevel.Fastest));
+                foreach (var line in lines) w.WriteLine(line);
+            }
+            for (var i = 1; i <= files; i++) Write(i);
+
+            var events = new List<string>();
+            syncB.FoldersArrived += () => events.Add(b.Repo.ListSources().Any(s => s.Name == "Ski") ? "shown" : "missing");
+            syncB.FoldersChanged += () => events.Add("read");
+            var steps = new List<LibrarySync.CatchUp>();
+            syncB.StatusChanged += _ => { if (syncB.CatchingUp is { } c) steps.Add(c); };
+            await syncB.RunAsync(ct);
+
+            Assert.Null(syncB.LastError);
+            // Shown while the rest is still coming, read once everything is here.
+            Assert.Equal(["shown", "read"], events);
+            Assert.Equal(new LibrarySync.CatchUp(0, files), steps[0]);
+            Assert.Equal(steps.Select(s => s.Done).Order(), steps.Select(s => s.Done));
+            Assert.True(steps.Count > 5);
+            Assert.Null(syncB.CatchingUp);
+            // Taken in the order they were made: the last name counts.
+            Assert.Equal($"Eva {files}", new PeopleRepository(b.Db).ListPersons().Single().Name);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(b.Paths.CacheDir, "journal-in-*"));
+
+            // Nothing comes twice, and the few changes of an ordinary minute are no catching up.
+            steps.Clear();
+            events.Clear();
+            Write(files + 1);
+            await syncB.RunAsync(ct);
+            Assert.Empty(steps);
+            Assert.Empty(events);
+            Assert.Equal($"Eva {files + 1}", new PeopleRepository(b.Db).ListPersons().Single().Name);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(cloudDir, true);
+        }
+    }
+
+    [Fact]
     public async Task EveryComputerSeesTheSameFilesOfAFolderInTheCloud()
     {
         Assert.SkipUnless(Cloud.Rclone.IsAvailable, "rclone is not installed");

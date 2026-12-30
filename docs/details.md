@@ -284,7 +284,8 @@ How it is done: each computer sends its changes as files of its own into `.media
 and takes in the others' every minute; of two changes of one thing the later counts. Which files a folder has is
 said by the computer that puts them into the cloud, so every computer shows the same photos, only those really
 there, without downloading them. Thumbnails and search data are made once and stored once
-(`.medialens/shared/content/`).
+(`.medialens/shared/content/`). A computer that was off for weeks catches up at its next start: What is going on says
+how far it is, new folders show as they come.
 
 A computer joins with the recovery string (or "Join the shared library" when it has the cloud already): it takes
 the newest summary of the library (`.medialens/shared/snapshot/`) and the changes since, and keeps its own folders

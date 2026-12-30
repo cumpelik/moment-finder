@@ -48,10 +48,29 @@ public sealed class LibrarySync : IDisposable
     public event Action? Changed;
     /// <summary>A folder came from another computer or went: it is read.</summary>
     public event Action? FoldersChanged;
+    /// <summary>
+    /// A folder came or went while many changes are still coming in: it shows already. It is read only once all of
+    /// them are here (FoldersChanged), not by what was known of it weeks ago.
+    /// </summary>
+    public event Action? FoldersArrived;
     /// <summary>How the last round went, in words; raised on a background thread.</summary>
     public event Action<string>? StatusChanged;
 
     public DateTimeOffset? LastSync { get; private set; }
+
+    /// <summary>How far this computer is with the changes made while it was off, counted in files of changes.</summary>
+    public sealed record CatchUp(int Done, int Total);
+
+    /// <summary>Set while many changes are coming in (a computer that was off for days or weeks).</summary>
+    public CatchUp? CatchingUp { get; private set; }
+
+    /// <summary>
+    /// Files of changes fetched in one go, many at once: one by one each took over a second, and a computer that was
+    /// off for four weeks (3,759 files) needed over an hour.
+    /// </summary>
+    private const int PullBatch = 250;
+    /// <summary>From how many waiting files on it is said how far it is.</summary>
+    private const int CatchUpFrom = 25;
 
     private readonly TaskCompletionSource _firstRound = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -408,29 +427,62 @@ public sealed class LibrarySync : IDisposable
             .OrderBy(p => p[1], StringComparer.Ordinal).ToList();
         var taken = 0;
         var foldersChanged = false;
-        foreach (var p in waiting)
+        var done = 0;
+        try
         {
-            var local = Path.Combine(_paths.CacheDir, $"journal-in-{Guid.NewGuid():N}.jsonl.gz");
-            try
+            Report(0);
+            foreach (var batch in waiting.Chunk(PullBatch))
             {
-                await _cloud.Rclone.DownloadAsync(CloudService.Join(root, $"journal/{p[0]}/{p[1]}"), local, ct);
-                var changes = new List<Change>();
-                await using (var gz = new GZipStream(File.OpenRead(local), CompressionMode.Decompress))
-                using (var r = new StreamReader(gz, Encoding.UTF8))
-                    while (await r.ReadLineAsync(ct) is { } line)
-                        if (line.Length > 0 && JsonSerializer.Deserialize<Line>(line) is { } l)
-                            changes.Add(new Change(l.O, l.F, l.V, l.H));
-                foldersChanged |= Take(p[0], p[1], changes);
-                taken += changes.Count;
-            }
-            finally
-            {
-                File.Delete(local);
+                if (Paused) break;
+                var dir = Path.Combine(_paths.CacheDir, $"journal-in-{Guid.NewGuid():N}");
+                var foldersNow = false;
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                    await _cloud.Rclone.CopyFilesAsync(CloudService.Join(root, "journal"), dir, batch.Select(p => $"{p[0]}/{p[1]}").ToList(), null, ct,
+                        transfers: 32);
+                    foreach (var p in batch)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var local = Path.Combine(dir, p[0], p[1]);
+                        // None is skipped: what comes after it would mark it as taken in. The next round asks for it again.
+                        if (!File.Exists(local)) throw new IOException($"The changes {p[0]}/{p[1]} did not come from the cloud.");
+                        var changes = new List<Change>();
+                        await using (var gz = new GZipStream(File.OpenRead(local), CompressionMode.Decompress))
+                        using (var r = new StreamReader(gz, Encoding.UTF8))
+                            while (await r.ReadLineAsync(ct) is { } line)
+                                if (line.Length > 0 && JsonSerializer.Deserialize<Line>(line) is { } l)
+                                    changes.Add(new Change(l.O, l.F, l.V, l.H));
+                        foldersNow |= Take(p[0], p[1], changes);
+                        taken += changes.Count;
+                        if (++done % 25 == 0) Report(done);
+                    }
+                }
+                finally
+                {
+                    foldersChanged |= foldersNow;
+                    // A file still held (a virus scanner) must not break the exchange.
+                    try { Directory.Delete(dir, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                }
+                if (foldersNow && done < waiting.Count) FoldersArrived?.Invoke();
             }
         }
-        if (taken > 0) Changed?.Invoke();
-        if (foldersChanged) FoldersChanged?.Invoke();
+        finally
+        {
+            // Also when it broke off: what came until then is in the library.
+            CatchingUp = null;
+            if (taken > 0) Changed?.Invoke();
+            if (foldersChanged) FoldersChanged?.Invoke();
+        }
         return taken;
+
+        // The few files of an ordinary minute are not worth a word.
+        void Report(int now)
+        {
+            if (waiting.Count < CatchUpFrom) return;
+            CatchingUp = new CatchUp(now, waiting.Count);
+            StatusChanged?.Invoke($"Catching up with the other computers: {now:N0} of {waiting.Count:N0}");
+        }
     }
 
     /// <summary>One file of another computer's changes, taken in whole or not at all. True when folders came or went.</summary>
