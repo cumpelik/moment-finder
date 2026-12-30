@@ -283,8 +283,9 @@ is removed on all (the files stay). Names, who is (not) on a face, buckets and t
 How it is done: each computer sends its changes as files of its own into `.medialens/shared/journal/<computer>/`
 and takes in the others' every minute; of two changes of one thing the later counts. Which files a folder has is
 said by the computer that puts them into the cloud, so every computer shows the same photos, only those really
-there, without downloading them. Thumbnails and search data are made once and stored once
-(`.medialens/shared/content/`). A computer that was off for weeks catches up at its next start: What is going on says
+there, without downloading them. Thumbnails, search data and the people found in the pictures are made once, by one
+of the computers, and stored once (`.medialens/shared/content/`): the others take them from there. What one computer
+found or is looking for, no other looks for. Who is who, and every correction of it, is the same on all of them. A computer that was off for weeks catches up at its next start: What is going on says
 how far it is, new folders show as they come.
 
 A computer joins with the recovery string (or "Join the shared library" when it has the cloud already): it takes

@@ -214,7 +214,7 @@ public sealed partial class ActivityViewModel : ObservableObject
         {
             var (pending, folders, rates, plan, sync, history) = await Task.Run(() =>
             {
-                var pending = _host.Repo.Pending(Indexer.AnalysisVersion);
+                var pending = _host.Repo.Pending(Indexer.AnalysisVersion, _host.Sync.Enabled ? _host.Db.Device.Id : null);
                 // Only while the list is open: it is shown nowhere else.
                 var folders = _watching ? _host.Repo.PendingFolders(Indexer.AnalysisVersion) : new List<PendingFolder>();
                 _prepared = _host.Prepared.States();
@@ -297,6 +297,15 @@ public sealed partial class ActivityViewModel : ObservableObject
     private string About(WorkStage stage, long n) =>
         _rates.GetValueOrDefault(stage) is { } perItem && n > 0 ? $", about {Format.Span(TimeSpan.FromSeconds(perItem * n))}" : "";
 
+    /// <summary>What is looked for here, and what comes from another computer of the library (never found twice).</summary>
+    private string PeopleWait(long here, long another) =>
+        string.Join(" ", new[]
+        {
+            here > 0 ? Items(here) + About(WorkStage.People, here) + "." : "",
+            another > 0 ? $"The people of {(another == 1 ? "1 photo or video" : $"{another:N0} photos and videos")} come from another computer of the library: " +
+                          "it found them already or is looking for them now." : "",
+        }.Where(s => s.Length > 0));
+
     /// <summary>Where they wait: every folder with some of them, the fullest first.</summary>
     private List<FolderLine> Where(Func<PendingFolder, long> count) =>
         _folders.Select(f => (f.Place, Count: count(f))).Where(f => f.Count > 0)
@@ -375,7 +384,7 @@ public sealed partial class ActivityViewModel : ObservableObject
                     : p is { Listed: > 0 } ? $"{p.Listed:N0} files of folders in the cloud are known from the list and wait to be read." : "",
                 WorkStage.Thumbnails => p is { Thumbnails: > 0 } ? Items(p.Thumbnails) + About(row.Stage, p.Thumbnails) + "." : "",
                 WorkStage.Search => indexer.HasSearch && p is { Search: > 0 } ? Items(p.Search) + About(row.Stage, p.Search) + "." : "",
-                WorkStage.People => indexer.HasPeople && p is { People: > 0 } ? Items(p.People) + About(row.Stage, p.People) + "." : "",
+                WorkStage.People => indexer.HasPeople && p is { People: > 0 } ? PeopleWait(p.People - p.PeopleFromAnother, p.PeopleFromAnother) : "",
                 WorkStage.Matching => indexer.MatchingWaits ? "Once the people are looked for, all the photos are matched to the names." : "",
                 WorkStage.Prepare => PrepareWaits(),
                 _ => "",

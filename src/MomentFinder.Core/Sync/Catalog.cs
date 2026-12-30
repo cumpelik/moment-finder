@@ -144,6 +144,7 @@ public static class Catalog
                        camera=@Cam, taken_from_file=@Tff, missing=@missing, listed=0,
                        thumb_state=CASE WHEN size<>@Size OR ifnull(quick_hash,'')<>ifnull(@Q,'') THEN 0 ELSE thumb_state END,
                        analysis_version=CASE WHEN size<>@Size OR ifnull(quick_hash,'')<>ifnull(@Q,'') THEN 0 ELSE analysis_version END,
+                       people_version=CASE WHEN size<>@Size OR quick_hash<>@Q THEN 0 ELSE people_version END,
                        size=@Size, quick_hash=@Q
                 WHERE id=@id
                 """, new { f.K, f.Mtime, f.Taken, f.W, f.H, f.D, f.Lat, f.Lon, f.Cam, f.Tff, missing, f.Size, f.Q, id }, tx);

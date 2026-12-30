@@ -369,8 +369,24 @@ public sealed class Indexer : IDisposable
     public void SharedContentComing(int left)
     {
         var total = (int)_repo.Stats(AnalysisVersion).Total;
-        Report(new IndexerStatus(IndexerPhase.Thumbnails, "Taking thumbnails and search data the other computers of the library made already",
+        Report(new IndexerStatus(IndexerPhase.Thumbnails, "Taking what the other computers of the library made already",
             Math.Max(0, total - left), total, false, WorkStage.Shared));
+    }
+
+    /// <summary>
+    /// This computer in a shared library, null when it is not shared: the people another computer found or is looking
+    /// for are not looked for here (finding them takes days in a big library).
+    /// </summary>
+    public Func<string?>? SharedAs { get; set; }
+
+    /// <summary>Says to the other computers that the people of these are being looked for here, or (false) not any more.</summary>
+    public Action<IReadOnlyList<MediaItem>, bool>? PeopleClaim { get; set; }
+
+    /// <summary>The people of these came from another computer: who is who is worked out with them too.</summary>
+    public void PeopleCame(IReadOnlyList<long> ids)
+    {
+        _identityDirty = true;
+        foreach (var id in ids) PeopleFound?.Invoke(id);
     }
 
     private async Task<bool> SharedBatchAsync(CancellationToken ct)
@@ -442,7 +458,8 @@ public sealed class Indexer : IDisposable
                     // Ready to be watched: counted now. Its people come too while it is here, so it does not come a second time for them.
                     PrepareProblem = "";
                     Report(new IndexerStatus(IndexerPhase.Analysis, "Preparing folders for watching", ++done, total, false, WorkStage.Prepare));
-                    if (item.IsVideo && _people != null && !IsPaused(WorkStage.People) && _repo.PeopleVersionOf(item.Id) < PeopleVersion)
+                    if (item.IsVideo && _people != null && !IsPaused(WorkStage.People) && _repo.PeopleVersionOf(item.Id) < PeopleVersion &&
+                        !(SharedAs?.Invoke() is { } me && _repo.PeopleFromAnother(item.Id, PeopleVersion, me)))
                     {
                         Report(new IndexerStatus(IndexerPhase.Analysis, $"Preparing folders for watching: {item.RelPath} is ready, now its people while it is here",
                             done, total, false, WorkStage.Prepare));
@@ -765,8 +782,10 @@ public sealed class Indexer : IDisposable
     private async Task<bool> PeopleBatchAsync(CancellationToken ct)
     {
         if (_people == null) return false;
-        var batch = _repo.PendingPeople(PeopleVersion, 24);
+        var batch = _repo.PendingPeople(PeopleVersion, 24, SharedAs?.Invoke());
         if (batch.Count == 0) return false;
+        PeopleClaim?.Invoke(batch, true);
+        var looked = 0;
         var stats = _repo.Stats(AnalysisVersion);
         var done = (int)stats.PeopleAnalyzed;
         // The cloud files of the batch come a few at once while the model looks at the ones before. One after another,
@@ -788,6 +807,7 @@ public sealed class Indexer : IDisposable
                     Report(new IndexerStatus(IndexerPhase.People, "Looking for people in the pictures, now " + TheVideo(item), done, (int)stats.Total, false, WorkStage.People));
                 await fetched[i];
                 await LookForPeopleAsync(item, ct);
+                looked++;
                 Report(new IndexerStatus(IndexerPhase.People, "Looking for people in the pictures", ++done, (int)stats.Total, false, WorkStage.People));
             }
         }
@@ -795,6 +815,8 @@ public sealed class Indexer : IDisposable
         {
             // Paused or stopped: what was not needed yet stops coming.
             ahead.Cancel();
+            // Another computer may look at the rest.
+            if (looked < batch.Count) PeopleClaim?.Invoke(batch.Skip(looked).ToList(), false);
             await Task.WhenAll(fetched);
         }
         _identityDirty = true;
@@ -810,6 +832,7 @@ public sealed class Indexer : IDisposable
 
     private async Task LookForPeopleAsync(MediaItem item, CancellationToken ct)
     {
+        var failed = false;
         try
         {
             // The same file elsewhere in the library was looked at already: its people are this one's.
@@ -819,8 +842,9 @@ public sealed class Indexer : IDisposable
         {
             // Unreadable file: it stays without people, the rest goes on. A full disk stops the batch instead:
             // the files are fine, they are looked at once there is room.
+            failed = true;
         }
-        _repo.SetPeopleVersion(item.Id, PeopleVersion);
+        _repo.SetPeopleVersion(item.Id, PeopleVersion, failed);
         PeopleFound?.Invoke(item.Id);
         // Match from time to time, so names spread while a large library is still being analyzed.
         if (++_sinceIdentity >= 300) _identityDirty = true;

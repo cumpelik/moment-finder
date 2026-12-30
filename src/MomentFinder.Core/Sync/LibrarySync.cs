@@ -53,6 +53,8 @@ public sealed class LibrarySync : IDisposable
     /// them are here (FoldersChanged), not by what was known of it weeks ago.
     /// </summary>
     public event Action? FoldersArrived;
+    /// <summary>The storage answers again after what the other computers made could not be fetched from it.</summary>
+    public event Action? Reachable;
     /// <summary>How the last round went, in words; raised on a background thread.</summary>
     public event Action<string>? StatusChanged;
 
@@ -146,6 +148,8 @@ public sealed class LibrarySync : IDisposable
             LastError = null;
             _unreachableSince = null;
             _unreachableSaid = false;
+            // The storage answers again: what broke off is asked for again.
+            if (Content.Interrupted) Reachable?.Invoke();
             StatusChanged?.Invoke(taken > 0 ? $"Took in {taken:N0} changes from the other computers" : "");
             if (taken > 0) Log?.Add(WorkStage.Sync, $"Took in {taken:N0} changes from the other computers", started, DateTimeOffset.UtcNow - started, taken);
         }

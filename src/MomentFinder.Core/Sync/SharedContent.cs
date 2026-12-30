@@ -3,17 +3,19 @@ using Dapper;
 using MomentFinder.Cloud;
 using MomentFinder.Data;
 using MomentFinder.Library;
+using MomentFinder.People;
 using MomentFinder.Vectors;
 
 namespace MomentFinder.Sync;
 
 /// <summary>
-/// What is computed from a photo's content (its thumbnail, its search data) is computed once for the whole library:
+/// What is computed from a photo's content (its thumbnail, its search data, its people) is computed once for the whole library:
 /// the computer that made it puts it into the cloud under the content's key, the others take it from there instead
 /// of downloading the photo and computing it again. Stored once, however many computers use the library.
 /// <code>
 /// .medialens/shared/content/&lt;2 characters&gt;/&lt;quick hash&gt;-&lt;size&gt;.jpg     thumbnail
 /// .medialens/shared/content/&lt;2 characters&gt;/&lt;quick hash&gt;-&lt;size&gt;.scene   search data (model, moments, vectors)
+/// .medialens/shared/content/&lt;2 characters&gt;/&lt;quick hash&gt;-&lt;size&gt;[-r90].people  faces and figures (FoundPeople)
 /// </code>
 /// </summary>
 public sealed class SharedContent
@@ -48,6 +50,7 @@ public sealed class SharedContent
         public long Id { get; init; }
         public string QuickHash { get; init; } = "";
         public long Size { get; init; }
+        public int Rotation { get; init; }
     }
 
     // ---- taking ----
@@ -58,6 +61,7 @@ public sealed class SharedContent
         if (_root() is not { } root) return false;
         var took = await TakeThumbnailsAsync(root, ct);
         if (Scene != null) took |= await TakeSceneAsync(root, ct);
+        took |= await TakePeopleAsync(root, ct);
         return took;
     }
 
@@ -78,7 +82,8 @@ public sealed class SharedContent
             """, new { field });
         var thumbs = Count("thumb", "m.thumb_state=0");
         var scene = Scene == null ? 0 : Count(SceneField, $"m.thumb_state IN (0,1) AND m.analysis_version<{Indexer.AnalysisVersion}");
-        return Math.Max(0, Math.Max(thumbs, scene) - _failed.Count);
+        var people = c.ExecuteScalar<int>($"SELECT COUNT(*) FROM media m WHERE {PeopleWait}", new { peopleVersion = Indexer.PeopleVersion });
+        return Math.Max(0, Math.Max(Math.Max(thumbs, scene) - _failed.Count, people - _peopleNotComing.Count));
     }
 
     /// <summary>
@@ -187,7 +192,7 @@ public sealed class SharedContent
             if (n == 0) break;
             given += n;
         }
-        return given;
+        return given + await GivePeopleAsync(root, ct);
     }
 
     private List<Item> NotGiven(string field, string where)
@@ -248,6 +253,216 @@ public sealed class SharedContent
             if (rows.Count > 0) files.Add((i, path => WriteScene(path, Scene.ModelId, rows)));
         }
         return UploadAsync(root, SceneField, files, ".scene", ct);
+    }
+
+    // ---- people ----
+
+    private const int PeopleBatch = 200;
+
+    /// <summary>
+    /// How long a round gives people: finding them took days, so a computer that shares them for the first time has
+    /// thousands of files to send, and the changes of the others are not to wait for all of them.
+    /// </summary>
+    private static readonly TimeSpan PeopleRound = TimeSpan.FromSeconds(40);
+
+    /// <summary>In the cloud, waiting to be taken here. One whose analysis failed here takes another computer's.</summary>
+    private const string PeopleWait =
+        "m.missing=0 AND m.quick_hash IS NOT NULL AND m.thumb_state=1 AND (m.people_version<@peopleVersion OR m.people_failed=1) AND " + SharedPeople.Given;
+
+    /// <summary>Said to be in the cloud, but the file was not there or was damaged: not asked for again until the next start.</summary>
+    private readonly HashSet<long> _peopleNotComing = [];
+    /// <summary>Analyzed on another computer (this library was copied from it): their pictures are there, so it is the one to give them.</summary>
+    private readonly HashSet<long> _peopleWithoutCrops = [];
+    private DateTime _peopleAgainAt;
+
+    /// <summary>The storage did not answer while people were being taken: they are asked for again, never looked for here instead.</summary>
+    public bool Interrupted { get; private set; }
+
+    /// <summary>The people of these photos and videos came from another computer. Raised on a background thread.</summary>
+    public event Action<IReadOnlyList<long>>? PeopleTaken;
+
+    private static string PeopleName(Item i) => Name(i.QuickHash, i.Size, (i.Rotation == 0 ? "" : $"-r{i.Rotation}") + ".people");
+
+    private async Task<bool> TakePeopleAsync(string root, CancellationToken ct)
+    {
+        if (DateTime.UtcNow < _peopleAgainAt) return false;
+        List<Item> items;
+        using (var c = _db.Open())
+            items = c.Query<Item>($"""
+                SELECT m.id AS Id, m.quick_hash AS QuickHash, m.size AS Size, m.rotation AS Rotation FROM media m
+                WHERE {PeopleWait} ORDER BY m.rotation<>0 DESC, m.taken_at DESC LIMIT @limit
+                """, new { peopleVersion = Indexer.PeopleVersion, limit = PeopleBatch + _peopleNotComing.Count })
+                .Where(i => !_peopleNotComing.Contains(i.Id)).Take(PeopleBatch).ToList();
+        Interrupted = false;
+        if (items.Count == 0) return false;
+        Coming?.Invoke(Left());
+        var staging = Path.Combine(_paths.CacheDir, "content-in-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(staging);
+        var taken = new List<long>();
+        try
+        {
+            try
+            {
+                await _cloud.Rclone.CopyFilesAsync(CloudService.Join(root, "content"), staging, items.Select(PeopleName).Distinct().ToList(), null, ct, SmallFilesAtOnce);
+            }
+            catch (RcloneException)
+            {
+                Interrupted = true;
+                _peopleAgainAt = DateTime.UtcNow.AddMinutes(1);
+            }
+            var people = new PeopleRepository(_db);
+            foreach (var i in items)
+            {
+                ct.ThrowIfCancellationRequested();
+                var file = Path.Combine(staging, PeopleName(i));
+                if (File.Exists(file) && FoundPeople.Read(file) is { } found)
+                {
+                    SavePeople(people, i, found);
+                    taken.Add(i.Id);
+                }
+                else if (!Interrupted)
+                {
+                    // Said to be wrong: a computer that has them gives them again; without one they are looked for.
+                    _peopleNotComing.Add(i.Id);
+                    using var c = _db.Open();
+                    _db.Facts.Set(c, null, Keys.Content(i.QuickHash, i.Size), SharedPeople.Field(Indexer.PeopleVersion, i.Rotation), "0");
+                }
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            if (taken.Count > 0) PeopleTaken?.Invoke(taken);
+        }
+        return taken.Count > 0;
+    }
+
+    /// <summary>As if they were found here: what the people of the library said of them (who it is, who it is not) is put on them.</summary>
+    private void SavePeople(PeopleRepository people, Item i, FoundPeople found)
+    {
+        var ids = people.ReplaceDetections(i.Id, found.Detections, found.Paths);
+        for (var n = 0; n < ids.Count; n++)
+        {
+            if (found.Crops[n] is not { } crop) continue;
+            var path = _paths.PeopleCropPath(ids[n]);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, crop);
+        }
+        using var c = _db.Open();
+        // Turned by the user meanwhile: these are of the picture as it was, the people are looked for again.
+        c.Execute("UPDATE media SET people_version=@v, people_failed=0 WHERE id=@Id AND rotation=@Rotation",
+            new { v = Indexer.PeopleVersion, i.Id, i.Rotation });
+    }
+
+    /// <summary>What this computer found and nobody gave yet, the newest photos first.</summary>
+    private List<Item> PeopleToGive()
+    {
+        using var c = _db.Open();
+        return c.Query<Item>($"""
+            SELECT m.id AS Id, m.quick_hash AS QuickHash, m.size AS Size, m.rotation AS Rotation FROM media m
+            WHERE m.missing=0 AND m.quick_hash IS NOT NULL AND m.people_version>=@peopleVersion AND m.people_failed=0
+              AND {SharedPeople.SharedFolder} AND NOT {SharedPeople.Given}
+            ORDER BY m.taken_at DESC
+            """, new { peopleVersion = Indexer.PeopleVersion })
+            .Where(i => !_peopleWithoutCrops.Contains(i.Id)).DistinctBy(PeopleName).ToList();
+    }
+
+    private async Task<int> GivePeopleAsync(string root, CancellationToken ct)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var waiting = new List<Item>();
+        foreach (var i in PeopleToGive())
+            if (HasCrops(i.Id)) waiting.Add(i);
+            else _peopleWithoutCrops.Add(i.Id);
+        // Too many for one go: the others learn at once that they are here, and do not look for them meanwhile.
+        if (waiting.Count > PeopleBatch) SayReady(waiting);
+        var given = 0;
+        foreach (var batch in waiting.Chunk(PeopleBatch))
+        {
+            if (given > 0 && started.Elapsed > PeopleRound) break;
+            var staging = Path.Combine(_paths.CacheDir, "content-out-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                foreach (var i in batch)
+                {
+                    var path = Path.Combine(staging, PeopleName(i));
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    ReadPeople(i.Id).Write(path);
+                }
+                await _cloud.Rclone.CopyFilesAsync(staging, CloudService.Join(root, "content"), batch.Select(PeopleName).ToList(), null, ct, SmallFilesAtOnce);
+                using var c = _db.Open();
+                using var tx = c.BeginTransaction();
+                foreach (var i in batch)
+                {
+                    _db.Facts.Set(c, tx, Keys.Content(i.QuickHash, i.Size), SharedPeople.Field(Indexer.PeopleVersion, i.Rotation), "1");
+                    // The same file may be in more folders: who was confirmed is said of each of them.
+                    foreach (var id in c.Query<long>("SELECT id FROM media WHERE quick_hash=@QuickHash AND size=@Size", i, tx).ToList())
+                        FactApplier.SayCarried(c, tx, _db.Facts, id);
+                }
+                tx.Commit();
+                given += batch.Length;
+            }
+            finally
+            {
+                if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            }
+        }
+        return given;
+    }
+
+    private void SayReady(List<Item> waiting)
+    {
+        using var c = _db.Open();
+        var unsaid = c.Query<long>($"""
+            SELECT m.id FROM media m WHERE m.quick_hash IS NOT NULL AND m.people_version>=@peopleVersion AND NOT {SharedPeople.ReadySomewhere}
+            """, new { peopleVersion = Indexer.PeopleVersion, soon = SharedPeople.Time(DateTimeOffset.UtcNow + SharedPeople.Ready / 2) }).ToHashSet();
+        using var tx = c.BeginTransaction();
+        var value = SharedPeople.By(SharedPeople.Ready, _db.Device.Id);
+        foreach (var i in waiting.Where(i => unsaid.Contains(i.Id)))
+            _db.Facts.Set(c, tx, Keys.Content(i.QuickHash, i.Size), SharedPeople.ByField(Indexer.PeopleVersion, i.Rotation), value);
+        tx.Commit();
+    }
+
+    /// <summary>The faces and figures have their small pictures here, at least most of them.</summary>
+    private bool HasCrops(long mediaId)
+    {
+        using var c = _db.Open();
+        var ids = c.Query<long>("SELECT id FROM detection WHERE media_id=@mediaId", new { mediaId }).ToList();
+        return ids.Count(id => !File.Exists(_paths.PeopleCropPath(id))) * 2 <= ids.Count;
+    }
+
+    private FoundPeople ReadPeople(long mediaId)
+    {
+        var (detections, paths, ids) = new PeopleRepository(_db).FoundIn(mediaId);
+        return new FoundPeople(detections, paths, ids.Select(id =>
+        {
+            try
+            {
+                return File.ReadAllBytes(_paths.PeopleCropPath(id));
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+        }).ToList());
+    }
+
+    /// <summary>This computer is about to look for the people of these: the others leave them to it.</summary>
+    public void Claim(IEnumerable<MediaItem> items) => SayBy(items, SharedPeople.By(SharedPeople.Working, _db.Device.Id));
+
+    /// <summary>Paused or stopped before their turn: anybody may look for them.</summary>
+    public void Release(IEnumerable<MediaItem> items) => SayBy(items, null);
+
+    private void SayBy(IEnumerable<MediaItem> items, string? value)
+    {
+        using var c = _db.Open();
+        using var tx = c.BeginTransaction();
+        foreach (var i in items)
+        {
+            if (i.QuickHash == null || c.ExecuteScalar<long>($"SELECT COUNT(*) FROM media m WHERE m.id=@Id AND {SharedPeople.SharedFolder}", new { i.Id }, tx) == 0) continue;
+            _db.Facts.Set(c, tx, Keys.Content(i.QuickHash, i.Size), SharedPeople.ByField(Indexer.PeopleVersion, i.Rotation), value);
+        }
+        tx.Commit();
     }
 
     // ---- the search data file ----

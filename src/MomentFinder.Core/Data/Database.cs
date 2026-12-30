@@ -347,6 +347,9 @@ public sealed class Database
         // 23: where the pieces of a movie are kept while it is made. Its title picture is put there before the job
         // exists, so the place is the job's from the start (not named after its id).
         "ALTER TABLE movie_job ADD COLUMN work_dir TEXT NOT NULL DEFAULT '';",
+        // 24: the people of a file that could not be looked at (unreadable, the model failed): done with on this
+        // computer, but not given to the others as "nobody is there".
+        "ALTER TABLE media ADD COLUMN people_failed INTEGER NOT NULL DEFAULT 0;",
     ];
 
     /// <summary>

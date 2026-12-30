@@ -83,6 +83,15 @@ public sealed class LibraryHost : IDisposable
         Db.Facts.Recorded += Sync.Wake;
         Indexer.SharedContentBatch = Sync.Content.TakeAsync;
         Sync.Content.Coming = Indexer.SharedContentComing;
+        Sync.Content.PeopleTaken += Indexer.PeopleCame;
+        Sync.Reachable += Indexer.Wake;
+        Indexer.SharedAs = () => Sync.Enabled ? Db.Device.Id : null;
+        Indexer.PeopleClaim = (items, claim) =>
+        {
+            if (!Sync.Enabled) return;
+            if (claim) Sync.Content.Claim(items);
+            else Sync.Content.Release(items);
+        };
         // At most a minute: offline, the library is worked on with what is here.
         Indexer.BeforeWork = ct => Sync.FirstRound.WaitAsync(TimeSpan.FromSeconds(60), ct);
         Activity = new ActivityLog(Db);

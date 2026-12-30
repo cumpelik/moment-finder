@@ -423,6 +423,237 @@ public class SyncTests
         }
     }
 
+    /// <summary>What an analysis of a video finds: two people, one with a face, each with a small picture and a path.</summary>
+    private static List<long> FindPeople(TestLibrary lib, long mediaId)
+    {
+        float[] Look(int i) => Enumerable.Range(0, 16).Select(n => n == i ? 1f : 0f).ToArray();
+        var ids = new PeopleRepository(lib.Db).ReplaceDetections(mediaId,
+        [
+            new NewDetection(Analysis.DetectionKind.Body, 0, 0.1f, 0.1f, 0.2f, 0.6f, 0.9f, 0.8f, Look(1), 1, null),
+            new NewDetection(Analysis.DetectionKind.Face, 0, 0.15f, 0.12f, 0.05f, 0.1f, 0.8f, 0.7f, Look(2), 1, 0),
+            new NewDetection(Analysis.DetectionKind.Body, 1000, 0.6f, 0.2f, 0.2f, 0.5f, 0.7f, 0.6f, Look(3), 2, null),
+        ], [new NewTrackBox(1, 0, 0.1f, 0.1f, 0.2f, 0.6f), new NewTrackBox(1, 1000, 0.2f, 0.1f, 0.2f, 0.6f), new NewTrackBox(2, 1000, 0.6f, 0.2f, 0.2f, 0.5f)]);
+        foreach (var id in ids)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(lib.Paths.PeopleCropPath(id))!);
+            File.WriteAllText(lib.Paths.PeopleCropPath(id), $"crop {id} of {mediaId}");
+        }
+        lib.Repo.SetPeopleVersion(mediaId, Indexer.PeopleVersion);
+        return ids;
+    }
+
+    /// <summary>Two computers of one library with a folder both see: its files are known on both, with thumbnails.</summary>
+    private static async Task<(LibrarySync A, LibrarySync B)> OneFolderAsync(TestLibrary a, TestLibrary b, string cloudDir, CancellationToken ct, params string[] colors)
+    {
+        // Something on the second computer first, so the same photo has another number there.
+        b.AddPhoto("own/x.jpg", color: "black");
+        await b.ScanAsync(b.AddSource());
+        foreach (var color in colors) a.AddPhoto(color + ".jpg", color: color);
+        var folder = a.AddSource();
+        await a.ScanAsync(folder);
+        var syncA = await SharedAsync(a, cloudDir, ct);
+        var syncB = await SharedAsync(b, cloudDir, ct);
+        var cloudA = new Cloud.CloudService(a.Paths, a.Db, a.Repo);
+        await cloudA.MirrorAsync((await cloudA.AddMirrorAsync(folder.Id, cloudA.BackupCloud!.Id, false, ct)).Id, null, ct);
+        await syncA.RunAsync(ct);
+        await syncB.RunAsync(ct);
+        foreach (var lib in new[] { a, b })
+            foreach (var item in lib.Repo.Query(new MediaFilter())) lib.Repo.SetThumbState(item.Id, ThumbStates.Ready);
+        return (syncA, syncB);
+    }
+
+    private static MediaItem Item(TestLibrary lib, string name) => lib.Repo.Query(new MediaFilter()).Single(i => i.FileName == name);
+
+    private static List<string> LooksFor(TestLibrary lib) =>
+        lib.Repo.PendingPeople(Indexer.PeopleVersion, 100, lib.Db.Device.Id).Select(i => i.FileName).Order(StringComparer.Ordinal).ToList();
+
+    [Fact]
+    public async Task PeopleAreFoundOnceForAllComputersAndACorrectionIsEverywhere()
+    {
+        Assert.SkipUnless(Cloud.Rclone.IsAvailable, "rclone is not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var cloudDir = Path.Combine(Path.GetTempPath(), "momentfinder-shared-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(cloudDir);
+        try
+        {
+            using var a = new TestLibrary();
+            using var b = new TestLibrary();
+            var (syncA, syncB) = await OneFolderAsync(a, b, cloudDir, ct, "red", "blue", "green");
+            Assert.Equal(["blue.jpg", "green.jpg", "red.jpg", "x.jpg"], LooksFor(b));
+
+            // Found on the first computer: two people in one, nobody in another (that is known too), the third failed.
+            var ids = FindPeople(a, Item(a, "red.jpg").Id);
+            a.Repo.SetPeopleVersion(Item(a, "blue.jpg").Id, Indexer.PeopleVersion);
+            a.Repo.SetPeopleVersion(Item(a, "green.jpg").Id, Indexer.PeopleVersion, failed: true);
+            var peopleA = new PeopleRepository(a.Db);
+            var peopleB = new PeopleRepository(b.Db);
+            var eva = peopleA.CreatePerson("Eva");
+            peopleA.Confirm([ids[1]], eva.Id);
+            peopleA.Reject([ids[2]], eva.Id);
+            await syncA.RunAsync(ct);
+            await syncB.RunAsync(ct);
+
+            // The other one does not look for them, it takes them. What failed there it tries itself.
+            Assert.Equal(["green.jpg", "x.jpg"], LooksFor(b));
+            var came = new List<long>();
+            syncB.Content.PeopleTaken += came.AddRange;
+            Assert.True(await syncB.Content.TakeAsync(ct));
+            Assert.False(await syncB.Content.TakeAsync(ct));
+            Assert.Equal(new[] { Item(b, "red.jpg").Id, Item(b, "blue.jpg").Id }.Order(), came.Order());
+            Assert.Equal(["green.jpg", "x.jpg"], LooksFor(b));
+            Assert.Empty(Directory.EnumerateFiles(Path.Combine(b.Paths.CacheDir, "cloud"), "*", SearchOption.AllDirectories));
+
+            // Exactly what was found: the boxes, what they look like, who is one person, the paths, the small pictures.
+            var red = Item(b, "red.jpg").Id;
+            var (foundA, pathsA, _) = peopleA.FoundIn(Item(a, "red.jpg").Id);
+            var (foundB, pathsB, idsB) = peopleB.FoundIn(red);
+            Assert.Equal(foundA.Select(d => d with { Embedding = [] }), foundB.Select(d => d with { Embedding = [] }), (x, y) => x with { Embedding = y.Embedding } == y);
+            Assert.Equal(foundA.Select(d => string.Join(' ', d.Embedding)), foundB.Select(d => string.Join(' ', d.Embedding)));
+            Assert.Equal(pathsA, pathsB);
+            Assert.Equal(ids.Select(id => File.ReadAllText(a.Paths.PeopleCropPath(id))), idsB.Select(id => File.ReadAllText(b.Paths.PeopleCropPath(id))));
+            Assert.Empty(peopleB.DetectionsOfMedia(Item(b, "blue.jpg").Id));
+            // With who it is, and who it is not.
+            var evaB = peopleB.FindPerson("Eva")!;
+            var face = peopleB.DetectionsOfMedia(red).Single(d => d.Id == idsB[1]);
+            Assert.Equal((evaB.Id, true), (face.PersonId!.Value, face.Confirmed));
+            Assert.Contains(evaB.Id, peopleB.Rejections()[idsB[2]]);
+
+            // Corrected on the second computer: corrected on the first.
+            var greta = peopleB.CreatePerson("Greta");
+            peopleB.Reject([idsB[1]], evaB.Id);
+            peopleB.Confirm([idsB[1]], greta.Id);
+            peopleB.Confirm([idsB[2]], evaB.Id);
+            await syncB.RunAsync(ct);
+            await syncA.RunAsync(ct);
+            var fixedA = peopleA.DetectionsOfMedia(Item(a, "red.jpg").Id).ToDictionary(d => d.Id);
+            Assert.Equal((peopleA.FindPerson("Greta")!.Id, true), (fixedA[ids[1]].PersonId!.Value, fixedA[ids[1]].Confirmed));
+            Assert.Equal((eva.Id, true), (fixedA[ids[2]].PersonId!.Value, fixedA[ids[2]].Confirmed));
+
+            // What failed on the first computer went on the second: the first takes it from there.
+            FindPeople(b, Item(b, "green.jpg").Id);
+            await syncB.RunAsync(ct);
+            await syncA.RunAsync(ct);
+            Assert.True(await syncA.Content.TakeAsync(ct));
+            Assert.Equal(3, peopleA.DetectionsOfMedia(Item(a, "green.jpg").Id).Count);
+
+            // Turned: looked for again, once. The second computer gets the people of the turned picture.
+            a.Repo.SetRotation(Item(a, "red.jpg").Id, 90);
+            FindPeople(a, Item(a, "red.jpg").Id);
+            await syncA.RunAsync(ct);
+            await syncB.RunAsync(ct);
+            Assert.Equal(["x.jpg"], LooksFor(b));
+            Assert.True(await syncB.Content.TakeAsync(ct));
+            Assert.Equal((90, Indexer.PeopleVersion), (Item(b, "red.jpg").Rotation, b.Repo.PeopleVersionOf(red)));
+            Assert.Equal(peopleB.FindPerson("Greta")!.Id, peopleB.DetectionsOfMedia(red).Single(d => d.Kind == Analysis.DetectionKind.Face).PersonId);
+            // Confirmed on one analysis, carried over to the next one (another moment, the same look): known everywhere too.
+            var blueA = Item(a, "blue.jpg").Id;
+            var look = Enumerable.Range(0, 16).Select(n => n == 5 ? 1f : 0f).ToArray();
+            NewDetection At(int time, float x) => new(Analysis.DetectionKind.Face, time, x, 0.1f, 0.1f, 0.1f, 0.9f, 0.9f, look, null, null);
+            using (var c = a.Db.Open()) c.Execute("DELETE FROM fact WHERE obj LIKE 'c:%' AND field LIKE 'people:%'");
+            peopleA.Confirm(peopleA.ReplaceDetections(blueA, [At(0, 0.1f)]), eva.Id);
+            Assert.True(peopleA.DetectionsOfMedia(blueA).Single().Confirmed);
+            peopleA.ReplaceDetections(blueA, [At(5000, 0.7f)]);
+            await syncA.RunAsync(ct);
+            using (var c = b.Db.Open()) c.Execute("UPDATE media SET people_version=0 WHERE rel_path='blue.jpg'");
+            peopleA.ListPersons();
+            await syncB.RunAsync(ct);
+            foreach (var id in peopleA.FoundIn(blueA).Ids) File.WriteAllText(a.Paths.PeopleCropPath(id), "crop");
+            await new LibrarySync(a.Db, new Cloud.CloudService(a.Paths, a.Db, a.Repo), a.Paths).RunAsync(ct);
+            await syncB.RunAsync(ct);
+            await syncB.Content.TakeAsync(ct);
+            var carried = peopleB.DetectionsOfMedia(Item(b, "blue.jpg").Id).Single();
+            Assert.Equal((5000, evaB.Id, true), (carried.TimeMs, carried.PersonId!.Value, carried.Confirmed));
+            // Stored once: nobody has anything more to give, and a folder only on one computer stays its own.
+            FindPeople(b, Item(b, "x.jpg").Id);
+            Assert.Equal((0, 0), (await syncA.Content.GiveAsync(ct), await syncB.Content.GiveAsync(ct)));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(cloudDir, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task OnlyOneComputerLooksForThePeopleOfAPhoto()
+    {
+        Assert.SkipUnless(Cloud.Rclone.IsAvailable, "rclone is not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var cloudDir = Path.Combine(Path.GetTempPath(), "momentfinder-shared-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(cloudDir);
+        try
+        {
+            using var a = new TestLibrary();
+            using var b = new TestLibrary();
+            var (syncA, syncB) = await OneFolderAsync(a, b, cloudDir, ct, "red", "blue");
+            var red = Item(a, "red.jpg");
+            var blue = Item(a, "blue.jpg");
+
+            // The first computer is looking for them now: the second leaves them to it, the first goes on.
+            syncA.Content.Claim([red, blue]);
+            await syncA.RunAsync(ct);
+            await syncB.RunAsync(ct);
+            Assert.Equal(["x.jpg"], LooksFor(b));
+            Assert.Equal(["blue.jpg", "red.jpg"], LooksFor(a));
+            Assert.True(b.Repo.PeopleFromAnother(Item(b, "red.jpg").Id, Indexer.PeopleVersion, b.Db.Device.Id));
+            Assert.Equal((3L, 2L), (b.Repo.Pending(Indexer.AnalysisVersion, b.Db.Device.Id).People, b.Repo.Pending(Indexer.AnalysisVersion, b.Db.Device.Id).PeopleFromAnother));
+            // Paused there before the second one: anybody may look for it.
+            syncA.Content.Release([blue]);
+            await syncA.RunAsync(ct);
+            await syncB.RunAsync(ct);
+            Assert.Equal(["blue.jpg", "x.jpg"], LooksFor(b));
+            // Turned off for good in the middle: after a while the second one goes on.
+            using (var c = b.Db.Open())
+                c.Execute("UPDATE fact SET value=@past || substr(value, 14) WHERE field LIKE 'people-by:%' AND value IS NOT NULL",
+                    new { past = SharedPeople.Time(DateTimeOffset.UtcNow.AddMinutes(-1)) });
+            Assert.Equal(["blue.jpg", "red.jpg", "x.jpg"], LooksFor(b));
+
+            // Given, but the file in the cloud is damaged: said so, and the computer that has them gives them again.
+            FindPeople(a, red.Id);
+            await syncA.RunAsync(ct);
+            await syncB.RunAsync(ct);
+            var file = Directory.EnumerateFiles(cloudDir, "*.people", SearchOption.AllDirectories).Single();
+            var whole = File.ReadAllBytes(file);
+            File.WriteAllBytes(file, whole[..^10]);
+            Assert.False(await syncB.Content.TakeAsync(ct));
+            Assert.Empty(new PeopleRepository(b.Db).DetectionsOfMedia(Item(b, "red.jpg").Id));
+            await syncB.RunAsync(ct);
+            await syncA.RunAsync(ct);
+            await syncA.RunAsync(ct);
+            Assert.Equal(whole, File.ReadAllBytes(file));
+            await syncB.RunAsync(ct);
+            Assert.True(await new LibrarySync(b.Db, new Cloud.CloudService(b.Paths, b.Db, b.Repo), b.Paths).Content.TakeAsync(ct));
+            Assert.Equal(3, new PeopleRepository(b.Db).DetectionsOfMedia(Item(b, "red.jpg").Id).Count);
+
+            // A library copied from another computer has the people but not their pictures: it does not give them.
+            var idsA = FindPeople(a, blue.Id);
+            foreach (var id in idsA) File.Delete(a.Paths.PeopleCropPath(id));
+            Assert.Equal(0, await syncA.Content.GiveAsync(ct));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(cloudDir, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task AChangedPhotoIsLookedAtAgain()
+    {
+        using var lib = new TestLibrary();
+        lib.AddPhoto("a.jpg", color: "red");
+        lib.AddPhoto("b.jpg", color: "blue");
+        var source = lib.AddSource();
+        await lib.ScanAsync(source);
+        foreach (var item in lib.Repo.Query(new MediaFilter())) lib.Repo.SetPeopleVersion(item.Id, Indexer.PeopleVersion);
+        // Another picture under the same name; the other one only touched.
+        lib.AddPhoto("a.jpg", width: 200, color: "green");
+        File.SetLastWriteTimeUtc(Path.Combine(lib.MediaDir, "a.jpg"), DateTime.UtcNow.AddMinutes(5));
+        File.SetLastWriteTimeUtc(Path.Combine(lib.MediaDir, "b.jpg"), DateTime.UtcNow.AddMinutes(5));
+        await lib.ScanAsync(source);
+        Assert.Equal((0, Indexer.PeopleVersion), (lib.Repo.PeopleVersionOf(Item(lib, "a.jpg").Id), lib.Repo.PeopleVersionOf(Item(lib, "b.jpg").Id)));
+    }
+
     [Fact]
     public async Task AComputerJoinsTheSharedLibraryAndKeepsItsOwnWork()
     {

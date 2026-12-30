@@ -260,6 +260,31 @@ public sealed class FactApplier
         }
     }
 
+    /// <summary>
+    /// What the user confirmed on a detection that a newer analysis replaced was carried over to the new one (by its
+    /// track or its look), and nobody said it of the new one: said now, or it would stay on this computer only.
+    /// </summary>
+    public static void SayCarried(SqliteConnection c, IDbTransaction tx, FactStore facts, long mediaId)
+    {
+        var confirmed = c.Query<(long Id, string Person)>("""
+            SELECT d.id, p.uid FROM detection d JOIN person p ON p.id=d.person_id WHERE d.media_id=@mediaId AND d.confirmed=1 AND p.uid IS NOT NULL
+            """, new { mediaId }, tx).ToDictionary(d => d.Id, d => d.Person);
+        if (confirmed.Count == 0) return;
+        var uid = c.ExecuteScalar<string?>("SELECT uid FROM media WHERE id=@mediaId", new { mediaId }, tx);
+        if (uid == null) return;
+        var uids = new List<string> { uid };
+        uids.AddRange(c.Query<string>("SELECT substr(obj, 3) FROM fact WHERE field='moved' AND value=@uid AND obj LIKE 'm:%'", new { uid }, tx));
+        var said = uids.SelectMany(u => c.Query<string>("SELECT DISTINCT obj FROM fact WHERE obj >= @from AND obj < @to", new { from = $"d:{u}:", to = $"d:{u};" }, tx))
+            .Select(Keys.ParseDetection).Where(k => k != null).Select(k => k!.Value).ToList();
+        foreach (var (id, key) in PersonFacts.DetectionKeys(c, tx, confirmed.Keys))
+        {
+            if (Keys.ParseDetection(key) is not { } d) continue;
+            var box = new Box(d.X, d.Y, d.W, d.H);
+            if (said.Any(k => k.Kind == d.Kind && k.TimeMs == d.TimeMs && box.Iou(new Box(k.X, k.Y, k.W, k.H)) > 0.5f)) continue;
+            facts.Set(c, tx, key, confirmed[id], PersonFacts.Yes);
+        }
+    }
+
     // ---- buckets ----
 
     private long? BucketId(string uid) => _c.ExecuteScalar<long?>("SELECT id FROM bucket WHERE uid=@uid", new { uid }, _tx);
@@ -332,7 +357,7 @@ public sealed class FactApplier
 
     /// <summary>
     /// The user turned a photo or video on some computer: turned here too, and its people are looked for again on
-    /// the turned picture (each computer finds the people itself; the names follow by where the boxes are).
+    /// the turned picture (by one of the computers; the names follow by where the boxes are).
     /// </summary>
     private static void Turned(SqliteConnection c, IDbTransaction? tx, string uid, long mediaId)
     {

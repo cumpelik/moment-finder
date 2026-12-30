@@ -308,6 +308,26 @@ public sealed class PeopleRepository
         return ids;
     }
 
+    /// <summary>What was found in a media item, as ReplaceDetections takes it (for the other computers), with the detections' ids.</summary>
+    public (List<NewDetection> Detections, List<NewTrackBox> Paths, List<long> Ids) FoundIn(long mediaId)
+    {
+        using var c = _db.Open();
+        using var tx = c.BeginTransaction(deferred: true);
+        var rows = c.Query<(long Id, long TimeMs, long Kind, double X, double Y, double W, double H, double Score, double Quality, long? Track, long? LinkedId, byte[] Embedding)>("""
+            SELECT id, time_ms, kind, x, y, w, h, score, quality, track, linked_id, embedding FROM detection WHERE media_id=@mediaId ORDER BY id
+            """, new { mediaId }, tx).ToList();
+        var index = rows.Select((r, i) => (r.Id, i)).ToDictionary(r => r.Id, r => r.i);
+        var tracks = rows.Where(r => r.Track != null).Select(r => r.Track!.Value).Distinct().Select((t, i) => (t, i)).ToDictionary(t => t.t, t => t.i);
+        var detections = rows.Select(r => new NewDetection((DetectionKind)r.Kind, (int)r.TimeMs, (float)r.X, (float)r.Y, (float)r.W, (float)r.H,
+            (float)r.Score, (float)r.Quality, FromBlob(r.Embedding), r.Track is { } t ? tracks[t] : null,
+            r.LinkedId is { } l && index.TryGetValue(l, out var li) ? li : null)).ToList();
+        var paths = c.Query<(long Track, long TimeMs, double X, double Y, double W, double H)>(
+                "SELECT track, time_ms, x, y, w, h FROM track_box WHERE media_id=@mediaId ORDER BY track, time_ms", new { mediaId }, tx)
+            .Where(p => tracks.ContainsKey(p.Track))
+            .Select(p => new NewTrackBox(tracks[p.Track], (int)p.TimeMs, (float)p.X, (float)p.Y, (float)p.W, (float)p.H)).ToList();
+        return (detections, paths, rows.Select(r => r.Id).ToList());
+    }
+
     /// <summary>Which people analysis a media item had (an older one stored video times differently).</summary>
     public int PeopleVersionOf(long mediaId)
     {
@@ -454,10 +474,11 @@ public sealed class PeopleRepository
         using var c = _db.Open();
         var rows = new List<DetectionRow>();
         var folders = new Dictionary<(long Source, string Folder), long>();
+        var photos = new Dictionary<long, string>();
         using var reader = c.ExecuteReader($"""
             SELECT d.id, d.media_id, d.time_ms, d.kind, d.x, d.y, d.w, d.h, d.score, d.quality, d.track, d.linked_id,
                    d.cluster, d.person_id, d.assign_source, d.confidence, d.confirmed, d.suggest_person_id, d.suggest_score,
-                   m.event_id, m.taken_at, d.embedding, m.source_id, m.rel_path
+                   m.event_id, m.taken_at, d.embedding, m.source_id, m.rel_path, m.uid
             FROM detection d JOIN media m ON m.id=d.media_id WHERE m.missing=0 AND ({where})
             """, args);
         while (reader.Read())
@@ -465,6 +486,7 @@ public sealed class PeopleRepository
             var path = reader.GetString(23);
             var key = (reader.GetInt64(22), path[..(path.LastIndexOfAny(['/', '\\']) + 1)]);
             if (!folders.TryGetValue(key, out var folder)) folders[key] = folder = folders.Count;
+            if (!photos.ContainsKey(reader.GetInt64(1))) photos[reader.GetInt64(1)] = reader.IsDBNull(24) ? "" : reader.GetString(24);
             rows.Add(new DetectionRow
             {
                 Id = reader.GetInt64(0), MediaId = reader.GetInt64(1), TimeMs = reader.GetInt32(2),
@@ -485,6 +507,17 @@ public sealed class PeopleRepository
                 Embedding = FromBlob((byte[])reader.GetValue(21)),
             });
         }
+        // In an order that is the same on every computer of a shared library (the row numbers are not): the matching
+        // goes through them one after another, and two computers came to different names from the same faces.
+        rows.Sort((a, b) =>
+        {
+            var c = a.MediaId == b.MediaId ? 0 : string.CompareOrdinal(photos[a.MediaId], photos[b.MediaId]);
+            if (c == 0) c = a.TimeMs.CompareTo(b.TimeMs);
+            if (c == 0) c = a.Kind.CompareTo(b.Kind);
+            if (c == 0) c = a.X.CompareTo(b.X);
+            if (c == 0) c = a.Y.CompareTo(b.Y);
+            return c != 0 ? c : a.Id.CompareTo(b.Id);
+        });
         return rows;
     }
 

@@ -99,7 +99,7 @@ public sealed class AnalysisTwin
         using var c = _db.Open();
         if (PeopleTwin(c, id, peopleVersion) is not { } twin) return false;
         CopyDetections(c, id, twin);
-        c.Execute("UPDATE media SET people_version=(SELECT people_version FROM media WHERE id=@twin) WHERE id=@id", new { id, twin });
+        c.Execute("UPDATE media SET people_version=(SELECT people_version FROM media WHERE id=@twin), people_failed=0 WHERE id=@id", new { id, twin });
         return true;
     }
 
@@ -113,7 +113,7 @@ public sealed class AnalysisTwin
     private static long? PeopleTwin(SqliteConnection c, long id, int peopleVersion) =>
         c.ExecuteScalar<long?>("""
             SELECT t.id FROM media m JOIN media t ON t.quick_hash=m.quick_hash AND t.size=m.size AND t.id<>m.id
-            WHERE m.id=@id AND t.missing=0 AND t.people_version>=@peopleVersion AND t.rotation=m.rotation
+            WHERE m.id=@id AND t.missing=0 AND t.people_version>=@peopleVersion AND t.people_failed=0 AND t.rotation=m.rotation
             ORDER BY t.id LIMIT 1
             """, new { id, peopleVersion });
 

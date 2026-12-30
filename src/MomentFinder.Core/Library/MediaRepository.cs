@@ -199,6 +199,7 @@ public sealed class MediaRepository
                     duration_ms=excluded.duration_ms, lat=excluded.lat, lon=excluded.lon, camera=excluded.camera,
                     taken_from_file=excluded.taken_from_file,
                     thumb_state=CASE WHEN listed=1 AND size=excluded.size AND excluded.kind=@photo THEN thumb_state ELSE 0 END,
+                    people_version=CASE WHEN size<>excluded.size OR quick_hash<>excluded.quick_hash THEN 0 ELSE people_version END,
                     analysis_version=0, missing=0, listed=0
                 """,
                 new
@@ -516,15 +517,29 @@ public sealed class MediaRepository
             .Select(r => r.ToItem()).ToList();
     }
 
-    public List<MediaItem> PendingPeople(int version, int limit)
+    /// <param name="sharedAs">
+    /// This computer in a shared library: what another computer found already, or is looking for now, is left out (it
+    /// comes from there). Null: the library is not shared.
+    /// </param>
+    public List<MediaItem> PendingPeople(int peopleVersion, int limit, string? sharedAs = null)
     {
         using var c = _db.Open();
+        var others = sharedAs == null ? "" : $"AND NOT {SharedPeople.Given} AND NOT {SharedPeople.WithAnother} ";
         return c.Query<MediaRow>(
                 $"SELECT {MediaColumns}, s.root AS SourceRoot, s.remote AS SourceRemote FROM media m JOIN source s ON s.id=m.source_id " +
-                "WHERE m.people_version<@version AND m.thumb_state=1 AND m.missing=0 AND m.listed=0 AND s.enabled=1 " +
+                "WHERE m.people_version<@peopleVersion AND m.thumb_state=1 AND m.missing=0 AND m.listed=0 AND s.enabled=1 " + others +
                 // What the user just turned comes first: they are looking at it.
-                "ORDER BY m.rotation<>0 DESC, m.taken_at DESC LIMIT @limit", new { version, limit })
+                "ORDER BY m.rotation<>0 DESC, m.taken_at DESC LIMIT @limit",
+                new { peopleVersion, limit, me = sharedAs, now = SharedPeople.Time(DateTimeOffset.UtcNow) })
             .Select(r => r.ToItem()).ToList();
+    }
+
+    /// <summary>The people of an item come from another computer of the shared library (see PendingPeople).</summary>
+    public bool PeopleFromAnother(long id, int peopleVersion, string sharedAs)
+    {
+        using var c = _db.Open();
+        return c.ExecuteScalar<long>($"SELECT COUNT(*) FROM media m WHERE m.id=@id AND ({SharedPeople.Given} OR {SharedPeople.WithAnother})",
+            new { id, peopleVersion, me = sharedAs, now = SharedPeople.Time(DateTimeOffset.UtcNow) }) > 0;
     }
 
     /// <summary>
@@ -557,10 +572,11 @@ public sealed class MediaRepository
         return c.ExecuteScalar<int>("SELECT people_version FROM media WHERE id=@id", new { id });
     }
 
-    public void SetPeopleVersion(long id, int version)
+    /// <param name="failed">The file could not be looked at: done with here, but nothing to give to the other computers.</param>
+    public void SetPeopleVersion(long id, int version, bool failed = false)
     {
         using var c = _db.Open();
-        c.Execute("UPDATE media SET people_version=@version WHERE id=@id", new { id, version });
+        c.Execute("UPDATE media SET people_version=@version, people_failed=@failed WHERE id=@id", new { id, version, failed });
     }
 
     public void SetAnalysisVersion(long id, int version)
@@ -632,16 +648,18 @@ public sealed class MediaRepository
     /// How many photos and videos each step of the analysis still has before it, counted the way the steps pick
     /// them (a file known only from a cloud listing is read first; one without a thumbnail is not analyzed).
     /// </summary>
-    public PendingWork Pending(int analysisVersion)
+    public PendingWork Pending(int analysisVersion, string? sharedAs = null)
     {
         using var c = _db.Open();
-        return c.QuerySingle<PendingWork>("""
+        var another = sharedAs == null ? "0" : $"({SharedPeople.Given} OR {SharedPeople.WithAnother})";
+        return c.QuerySingle<PendingWork>($"""
             SELECT COALESCE(SUM(m.listed=1),0) AS Listed,
                    COALESCE(SUM(m.listed=0 AND m.thumb_state=0),0) AS Thumbnails,
                    COALESCE(SUM(m.listed=0 AND m.thumb_state<>2 AND m.analysis_version<@analysisVersion),0) AS Search,
-                   COALESCE(SUM(m.listed=0 AND m.thumb_state<>2 AND m.people_version<@peopleVersion),0) AS People
+                   COALESCE(SUM(m.listed=0 AND m.thumb_state<>2 AND m.people_version<@peopleVersion),0) AS People,
+                   COALESCE(SUM(CASE WHEN m.listed=0 AND m.thumb_state<>2 AND m.people_version<@peopleVersion THEN {another} END),0) AS PeopleFromAnother
             FROM media m JOIN source s ON s.id=m.source_id WHERE m.missing=0 AND s.enabled=1
-            """, new { analysisVersion, peopleVersion = Indexer.PeopleVersion });
+            """, new { analysisVersion, peopleVersion = Indexer.PeopleVersion, me = sharedAs, now = SharedPeople.Time(DateTimeOffset.UtcNow) });
     }
 
     /// <summary>Where the photos and videos each step still has before it are: per folder, the same counts as Pending.</summary>
@@ -702,6 +720,8 @@ public sealed class PendingWork
     public long Thumbnails { get; init; }
     public long Search { get; init; }
     public long People { get; init; }
+    /// <summary>Of People, those another computer of the shared library found already or looks for: they come from it.</summary>
+    public long PeopleFromAnother { get; init; }
 }
 
 /// <summary>A folder of a source and how many are right in it (see MediaRepository.FolderCounts).</summary>
