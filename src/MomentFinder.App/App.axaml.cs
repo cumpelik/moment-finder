@@ -62,6 +62,11 @@ public sealed class App : Application
                 _lock?.Dispose();
             };
             vm.Start();
+            // When the window does not answer for a while, stalls.log in the data folder says when, and what ran then.
+            var host = _host;
+            Services.StallLog.Start(paths.DataDir, () =>
+                (host.Indexer.Status is { Phase: not MomentFinder.Library.IndexerPhase.Idle } status ? "background: " + status.Message : "background: nothing") +
+                (host.Identity.Recomputing ? ", matching who is who" : ""));
         }
         base.OnFrameworkInitializationCompleted();
     }

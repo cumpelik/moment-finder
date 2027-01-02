@@ -171,7 +171,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _refreshPending = true;
             if (!_refreshThrottle!.IsEnabled) _refreshThrottle.Start();
         });
-        host.Indexer.StatusChanged += st => Dispatcher.UIThread.Post(() => OnIndexerStatus(st));
+        // Only the latest, and after the user's clicks and keys: the analysis reports with every photo, many times a
+        // second, and every report went through the window's thread ahead of them.
+        host.Indexer.StatusChanged += st =>
+        {
+            _indexerStatus = st;
+            if (Interlocked.Exchange(ref _indexerStatusPosted, 1) == 1) return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                Interlocked.Exchange(ref _indexerStatusPosted, 0);
+                if (_indexerStatus is { } latest) OnIndexerStatus(latest);
+            }, DispatcherPriority.Background);
+        };
         Activity.IndexerTextChanged += text => IndexerText = text;
         host.Mirrors.StatusChanged += text => Dispatcher.UIThread.Post(() => MirrorText = text.Length > 0 ? text : CloudSummary());
         host.Mirrors.MirrorsChanged += () => Dispatcher.UIThread.Post(OnCloudChanged);
@@ -239,6 +250,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         /// </summary>
         public bool PeopleKnown { get; init; }
 
+        /// <summary>
+        /// The folders of this computer that are not there now (a disk that is not connected). Looked at with the
+        /// counts, off the window's thread: a disk that sleeps or a network folder that does not answer takes seconds.
+        /// </summary>
+        public HashSet<long> Away { get; init; } = [];
+
         // Equal when the sidebar would look the same (the dictionaries and lists compared by content).
         public bool Same(SidebarCounts? other) => other != null && PeopleKnown == other.PeopleKnown && Groups == other.Groups && Suggestions == other.Suggestions &&
             Best == other.Best && Stats.Total == other.Stats.Total && Stats.Photos == other.Stats.Photos &&
@@ -246,10 +263,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             BySource.All(kv => other.BySource.GetValueOrDefault(kv.Key, -1) == kv.Value) &&
             Persons.Select(p => (p.Id, p.Name, p.MediaCount)).SequenceEqual(other.Persons.Select(p => (p.Id, p.Name, p.MediaCount))) &&
             Folders.Select(f => (f.SourceId, f.Folder, f.Count)).SequenceEqual(other.Folders.Select(f => (f.SourceId, f.Folder, f.Count))) &&
-            HasSearch == other.HasSearch && HasPeople == other.HasPeople && Prepared.SequenceEqual(other.Prepared) &&
+            HasSearch == other.HasSearch && HasPeople == other.HasPeople && Prepared.SequenceEqual(other.Prepared) && Away.SetEquals(other.Away) &&
             Pending.Select(f => (f.SourceId, f.Folder, f.Listed, f.Thumbnails, f.Search, f.People))
                 .SequenceEqual(other.Pending.Select(f => (f.SourceId, f.Folder, f.Listed, f.Thumbnails, f.Search, f.People)));
     }
+
+    private volatile IndexerStatus? _indexerStatus;
+    private int _indexerStatusPosted;
 
     private SidebarCounts? _counts;
     private int _countsRunning;
@@ -276,7 +296,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     _host.Repo.PendingFolders(Indexer.AnalysisVersion).OrderBy(f => f.SourceId).ThenBy(f => f.Folder, StringComparer.Ordinal).ToList(),
                     _host.Indexer.HasSearch, _host.Indexer.HasPeople,
                     // How far the folders prepared for watching are: their marks on the left.
-                    _host.Prepared.States());
+                    _host.Prepared.States())
+                {
+                    Away = _host.Repo.ListSources().Where(s => s.Kind == SourceKinds.Local && !Directory.Exists(s.Root)).Select(s => s.Id).ToHashSet(),
+                };
                 // The folders and their counts at once; the people's counts known before stay meanwhile.
                 Dispatcher.UIThread.Post(() =>
                 {
@@ -359,8 +382,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var merges = _host.Cloud.Merges();
         foreach (var s in sources)
         {
-            // A folder of a library restored from another computer, or a disk that is not connected.
-            var away = s.Kind == SourceKinds.Local && !Directory.Exists(s.Root);
+            // A folder of a library restored from another computer, or a disk that is not connected (known with the counts).
+            var away = _counts?.Away.Contains(s.Id) == true;
             var mirror = mirrors.GetValueOrDefault(s.Id);
             var entry = SourceEntry(s, away, counts.GetValueOrDefault(s.Id), mirror);
             // Its folders come with the counts: until then a bar says they are being read.
@@ -1773,14 +1796,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>People boxes follow the people in a playing video, or show only on a paused one.</summary>
     public bool BoxesWhilePlaying
     {
-        get => _host.Db.GetSetting("boxes_playing") != "0";
+        // Asked with every picture of a playing video: read from the library once.
+        get => _boxesWhilePlaying ??= _host.Db.GetSetting("boxes_playing") != "0";
         set
         {
+            _boxesWhilePlaying = value;
             _host.Db.SetSettingSoon("boxes_playing", value ? "1" : "0");
             OnPropertyChanged();
             OnPropertyChanged(nameof(BoxesOnlyPaused));
         }
     }
+
+    private bool? _boxesWhilePlaying;
 
     public bool BoxesOnlyPaused
     {
@@ -1951,9 +1978,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ModelText = "Loading the AI models...";
         try
         {
-            var scene = await Task.Run(_host.TryLoadSceneModel);
+            // The models are loaded where they will work: the threads a model starts for itself take over the
+            // low priority there (on Linux).
+            var scene = await BackgroundWork.RunQuiet(_host.TryLoadSceneModel);
             if (await Task.Run(_host.TryLoadPlaces)) RebuildGroups();
-            var people = await Task.Run(_host.TryLoadPeopleModel);
+            var people = await BackgroundWork.RunQuiet(_host.TryLoadPeopleModel);
             var parts = new List<string>();
             if (scene) parts.Add("search");
             if (people) parts.Add("people");

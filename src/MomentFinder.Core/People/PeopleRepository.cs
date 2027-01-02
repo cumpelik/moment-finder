@@ -549,13 +549,22 @@ public sealed class PeopleRepository
         // Nothing to write: no transaction, so nothing waits for the write lock.
         if (rows.TryGetNonEnumeratedCount(out var count) && count == 0) return;
         using var c = _db.Open();
-        using var tx = c.BeginTransaction();
-        foreach (var r in rows)
-            c.Execute("""
-                UPDATE detection SET cluster=@Cluster, person_id=@PersonId, assign_source=@source, confidence=@Confidence,
-                       suggest_person_id=@SuggestPersonId, suggest_score=@SuggestScore WHERE id=@Id AND confirmed=0
-                """, new { r.Cluster, r.PersonId, source = (int?)r.AssignSource, r.Confidence, r.SuggestPersonId, r.SuggestScore, r.Id }, tx);
-        tx.Commit();
+        // In parts, with a breath between them: one transaction for a whole library (62 000 rows) held the write lock
+        // for 20 s, and whatever the user did meanwhile that writes (naming the next person, a bucket) stood still.
+        // The names are worked out again from the answers at any time, so a half written matching does no harm.
+        var first = true;
+        foreach (var part in rows.Chunk(400))
+        {
+            if (!first) Thread.Sleep(25);
+            first = false;
+            using var tx = c.BeginTransaction();
+            foreach (var r in part)
+                c.Execute("""
+                    UPDATE detection SET cluster=@Cluster, person_id=@PersonId, assign_source=@source, confidence=@Confidence,
+                           suggest_person_id=@SuggestPersonId, suggest_score=@SuggestScore WHERE id=@Id AND confirmed=0
+                    """, new { r.Cluster, r.PersonId, source = (int?)r.AssignSource, r.Confidence, r.SuggestPersonId, r.SuggestScore, r.Id }, tx);
+            tx.Commit();
+        }
     }
 
     /// <summary>The user says who it is: confirmed, never changed by the automatic matching.</summary>

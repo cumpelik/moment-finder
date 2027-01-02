@@ -245,7 +245,11 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     private Dictionary<long, List<People.TrackBox>> _paths = [];
     private Dictionary<long, string> _names = [];
     private HashSet<long> _hidden = [];
+    /// <summary>The tracks of the video with who each is (LoadPeople), and the time of the last analyzed frame.</summary>
+    private List<(List<People.TrackBox> Path, People.DetectionRow Who)> _tracks = [];
+    private int _lastTrackMs;
     private long _peopleTimeBucket = -1;
+    private long _peopleTime = -1;
 
     public event Action? CloseRequested;
     /// <summary>For the view: the video image must be invalidated / replaced.</summary>
@@ -421,27 +425,13 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         if (ShowPeople) LoadPeople();
     }
 
-    private long _lastVlcTime = -1;
-    private readonly System.Diagnostics.Stopwatch _sinceVlcTime = new();
-
     /// <summary>
-    /// The video's time between libVLC's reports (they come a few times a second): the last report plus the
-    /// time since, at the playing speed, so a box moves with every frame and not in steps.
+    /// The video's time of the picture on screen (VideoPlayer.FrameTimeMs: libVLC's last report plus the time since,
+    /// taken when the picture came), so a box moves with every frame and not in steps, and stays on its person
+    /// when the picture shows late, and on the picture a paused video stands on. A picture that came while the
+    /// video stood (a jump, a step by one frame): the time libVLC reports.
     /// </summary>
-    private long SmoothNowMs
-    {
-        get
-        {
-            var reported = NowMs;
-            if (reported != _lastVlcTime)
-            {
-                _lastVlcTime = reported;
-                _sinceVlcTime.Restart();
-                return reported;
-            }
-            return IsRunning ? reported + (long)Math.Min(1000, _sinceVlcTime.ElapsedMilliseconds * Rate) : reported;
-        }
-    }
+    private long SmoothNowMs => _video is { FrameTimeMs: > 0 and var frame, FrameTimeExact: true } ? frame : NowMs;
 
     partial void OnShowPeopleChanged(bool value)
     {
@@ -506,6 +496,18 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         _pathsOf = ShowPeople ? Current.Item.Id : -1;
         _names = ShowPeople ? _main.People.Names() : [];
         _hidden = ShowPeople ? _main.People.HiddenPersonIds() : [];
+        // Who each track of the video is and where the analysis ends: worked out here once, not with every picture.
+        _tracks = [];
+        foreach (var (track, path) in _paths)
+        {
+            // A confirmed detection first, then one settled by that day, any assigned, a suggestion.
+            var who = _detections.Where(d => d.Track == track)
+                .OrderByDescending(d => d.Confirmed).ThenByDescending(Settled).ThenByDescending(d => d.PersonId != null).ThenByDescending(d => d.SuggestPersonId != null)
+                .ThenByDescending(d => d.Kind == Analysis.DetectionKind.Body).ThenByDescending(d => d.Quality).FirstOrDefault();
+            if (who == null || path.Count == 0 || who.PersonId is { } p && _hidden.Contains(p)) continue;
+            _tracks.Add((path, who));
+        }
+        _lastTrackMs = _paths.Values.SelectMany(p => p).Select(p => p.TimeMs).DefaultIfEmpty(0).Max();
         PeopleHint = !ShowPeople ? "" :
             stale ? "The people of this 360 video are being analyzed again. Open it later." :
             _detections.Count == 0 ? _main.People.NobodyText(Current.Item.Id) :
@@ -543,21 +545,10 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         if (IsRunning && !_main.BoxesWhilePlaying) return [];
         var now = (int)SmoothNowMs;
         // The last seconds after the last analyzed frame: the people stay where that frame saw them.
-        var lastFrame = _paths.Values.SelectMany(p => p).Select(p => p.TimeMs).DefaultIfEmpty(0).Max();
-        if (now > lastFrame) now = lastFrame;
+        if (now > _lastTrackMs) now = _lastTrackMs;
         var interval = People.PeopleAnalyzer.FrameIntervalMs(Current.Item.DurationMs ?? 0);
         var boxes = new List<PeopleBox>();
-        // Who each track is: a confirmed detection first, then one settled by that day, any assigned, a suggestion.
-        var tracks = new List<(List<People.TrackBox> Path, People.DetectionRow Who)>();
-        foreach (var (track, path) in _paths)
-        {
-            var dets = _detections.Where(d => d.Track == track).ToList();
-            if (dets.Count == 0) continue;
-            var who = dets.OrderByDescending(d => d.Confirmed).ThenByDescending(Settled).ThenByDescending(d => d.PersonId != null).ThenByDescending(d => d.SuggestPersonId != null)
-                .ThenByDescending(d => d.Kind == Analysis.DetectionKind.Body).ThenByDescending(d => d.Quality).First();
-            if (who.PersonId is { } p && _hidden.Contains(p)) continue;
-            tracks.Add((path, who));
-        }
+        var tracks = _tracks;
         // One named person in several tracks one after another (lost while falling, found again): one box that
         // goes from where the person was last seen to where they are found again.
         var bridge = Math.Max(2 * interval, Math.Min(4 * interval, 4000));
@@ -667,16 +658,22 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     /// <summary>The person the user named last, the photo or video it was on, and the name as written.</summary>
     private (long Person, long MediaId, string Name)? _lookingFor;
 
-    public void NameDetection(long detectionId, string name)
+    /// <remarks>
+    /// The answer is written off the window's thread, like the two below: another write to the library (the matching
+    /// saving its names, what the other computers did) may take seconds, and the window stood still that long.
+    /// </remarks>
+    public async void NameDetection(long detectionId, string name)
     {
-        var person = _main.People.NameDetection(detectionId, name, dayNow: true);
+        var mediaId = Current.Item.Id;
+        var person = await Task.Run(() => _main.People.NameDetection(detectionId, name, dayNow: true));
+        if (_disposed) return;
         LoadPeople();
         // The named person can be chosen right away ("Only ...").
         _personMoments.Clear();
         if (IsVideo) SyncChoices();
         if (person is not { } id) return;
         // The answer is matched against the whole library in the background: said now, and what it found when it is done.
-        _lookingFor = (id, Current.Item.Id, name.Trim());
+        _lookingFor = (id, mediaId, name.Trim());
         Say(LookingText(name.Trim()));
     }
 
@@ -709,17 +706,19 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
             : $"{name}: no new photos or videos found this time.");
     }
 
-    public void RejectDetection(long detectionId, long personId)
+    public async void RejectDetection(long detectionId, long personId)
     {
-        _main.People.RejectDetection(detectionId, personId);
-        LoadPeople();
+        await Task.Run(() => _main.People.RejectDetection(detectionId, personId));
+        if (!_disposed) LoadPeople();
     }
 
-    public void IgnoreDetection(long detectionId)
+    public async void IgnoreDetection(long detectionId)
     {
-        _main.People.IgnoreDetection(detectionId);
-        LoadPeople();
+        await Task.Run(() => _main.People.IgnoreDetection(detectionId));
+        if (!_disposed) LoadPeople();
     }
+
+    private bool _disposed;
 
     /// <summary>The user paused and browses on: the next video waits on its first frame too (not in a slideshow).</summary>
     public bool StaysPaused { get; set; }
@@ -961,9 +960,11 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         Keep360InStep();
         IsRunning = _video.IsPlaying;
         VideoTimeText = $"{Format.Duration(Math.Max(0, time))} / {Format.Duration(Math.Max(0, length))}";
-        if (ShowPeople && time / 500 != _peopleTimeBucket)
+        // A video that stands: its time moves only by a jump or a step, and its report may come after the picture.
+        if (ShowPeople && (time / 500 != _peopleTimeBucket || !IsRunning && time != _peopleTime))
         {
             _peopleTimeBucket = time / 500;
+            _peopleTime = time;
             PeopleChanged?.Invoke();
         }
         // Only the moments: at the end of one jump to the next, after the last one go on (or stop when browsing).
@@ -1089,7 +1090,6 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         ms = Math.Max(0, ms);
         _video.Seek(ms);
         _startedAtMs = (int)ms;
-        _lastVlcTime = -1;
         VideoPosition = ms;
         Notice = "";
     }
@@ -1279,7 +1279,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     /// <summary>The panel's video stops while the same item plays full screen.</summary>
     public void Pause()
     {
-        if (IsVideo && _video is { IsPlaying: true }) _video.TogglePause();
+        if (IsVideo) _video?.Pause();
         _slideTimer.Stop();
     }
 
@@ -1302,8 +1302,8 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         }
         if (IsVideo && _video != null)
         {
-            _video.TogglePause();
             IsRunning = !IsRunning;
+            _video.SetPaused(!IsRunning);
             StaysPaused = !IsRunning;
             Notice = "";
             return;
@@ -1330,6 +1330,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         _main.People.Answered -= OnAnswered;
         _main.People.PeopleFound -= OnPeopleFound;
         _main.People.Rematched -= OnRematched;

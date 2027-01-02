@@ -56,7 +56,13 @@ public sealed class IdentityService
     /// 33 000 takes a minute) held up all other background work by seconds: a folder clicked meanwhile showed its
     /// photos five seconds later.
     /// </summary>
-    private static readonly ParallelOptions LeaveRoom = new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 2) };
+    private static readonly ParallelOptions LeaveRoom = new()
+    {
+        MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 2),
+        // And not on the pool at all, but on the quiet threads below the window's priority: with a video playing, the
+        // loops still took the processor from it (the picture fell behind, a pause came seconds late).
+        TaskScheduler = BackgroundWork.Scheduler,
+    };
 
     public IdentityService(PeopleRepository repo) => _repo = repo;
 
@@ -117,7 +123,7 @@ public sealed class IdentityService
                     lock (_soonGate) _soonAgain = false;
                     try
                     {
-                        Recompute();
+                        await BackgroundWork.RunQuiet(() => Recompute());
                         failed = false;
                     }
                     catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or IOException)
@@ -146,11 +152,29 @@ public sealed class IdentityService
         });
     }
 
+    /// <summary>The whole library is being matched right now (after an answer, or by the analysis).</summary>
+    public bool Recomputing => _recomputing;
+    private volatile bool _recomputing;
+
+    private readonly struct Running : IDisposable
+    {
+        private readonly IdentityService _of;
+
+        public Running(IdentityService of)
+        {
+            _of = of;
+            of._recomputing = true;
+        }
+
+        public void Dispose() => _of._recomputing = false;
+    }
+
     /// <param name="say">What the matching is doing right now, said at every step (it takes long in a big library).</param>
     public Result Recompute(Action<string>? say = null)
     {
         lock (_gate)
         {
+            using var running = new Running(this);
             say?.Invoke("Reading the faces and figures found in the pictures");
             var all = _repo.LoadAll();
             var rejections = _repo.Rejections();

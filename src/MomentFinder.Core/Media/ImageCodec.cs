@@ -34,7 +34,7 @@ public static class ImageCodec
             return ok;
         }
 
-        return await Task.Run(() =>
+        return await BackgroundWork.Run(() =>
         {
             using var image = ReadFirstFrame(source, (int)ThumbSize * 2);
             image.AutoOrient();
@@ -69,8 +69,8 @@ public static class ImageCodec
             }
         }
         else
-            (lens0, lens1) = await Task.Run(() => Fisheye360.SplitSideBySide(RgbImage.Load(source, 1536)), ct);
-        await Task.Run(() => Fisheye360.RenderView(lens0, lens1, 0, Fisheye360.DefaultPitch, Fisheye360.DefaultFov, (int)ThumbSize, (int)ThumbSize * 3 / 4,
+            (lens0, lens1) = await BackgroundWork.Run(() => Fisheye360.SplitSideBySide(RgbImage.Load(source, 1536)), ct);
+        await BackgroundWork.Run(() => Fisheye360.RenderView(lens0, lens1, 0, Fisheye360.DefaultPitch, Fisheye360.DefaultFov, (int)ThumbSize, (int)ThumbSize * 3 / 4,
                 Fisheye360.ModelOf(source), level)
             .SaveJpeg(outJpeg, 82), ct);
         return true;

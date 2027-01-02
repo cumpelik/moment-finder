@@ -43,13 +43,20 @@ public static class OrtSessions
         return (new InferenceSession(modelPath, cpu), "CPU");
     }
 
-    private static SessionOptions BaseOptions() => new()
+    private static SessionOptions BaseOptions()
     {
-        GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-        LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR,
-        // Half of the cores: the analysis runs in the background while the user browses and plays videos.
-        IntraOpNumThreads = Math.Max(1, Environment.ProcessorCount / 2),
-    };
+        var options = new SessionOptions
+        {
+            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+            LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR,
+            // Half of the cores: the analysis runs in the background while the user browses and plays videos.
+            IntraOpNumThreads = Math.Max(1, Environment.ProcessorCount / 2),
+        };
+        // Its threads sleep between the runs. By default they go on turning for a while after each run, waiting for
+        // the next one: cores kept busy at the window's own priority, with nothing to compute.
+        options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
+        return options;
+    }
 
     private static IEnumerable<(string Device, Action<SessionOptions> Configure)> Accelerators()
     {

@@ -36,18 +36,18 @@ public sealed class PeopleAnalyzer
         var path = await Cloud.MediaFiles.LocalPathAsync(item, ct);
         if (Fisheye360.IsDualFisheye(path))
         {
-            var views = await Task.Run(() =>
+            var views = await BackgroundWork.Run(() =>
             {
                 var (lens0, lens1) = Fisheye360.SplitSideBySide(RgbImage.Load(path, 2 * Lens360Size));
                 return ViewsAround(lens0, lens1, Fisheye360.ModelOf(path), null);
             }, ct);
-            var around = await Task.Run(() => Analyze360(views, includeWeak: false), ct);
+            var around = await BackgroundWork.Run(() => Analyze360(views, includeWeak: false), ct);
             Save(item.Id, Frame(around, EquirectWidth, EquirectHeight, 0, null));
             return;
         }
         // A photo the user turned: people are looked for on the upright picture, and stored where they are in the file.
-        var image = await Task.Run(() => RgbImage.Load(path, PhotoSize).Turned(item.Rotation), ct);
-        var found = await Task.Run(() => _model.Analyze(image), ct);
+        var image = await BackgroundWork.Run(() => RgbImage.Load(path, PhotoSize).Turned(item.Rotation), ct);
+        var found = await BackgroundWork.Run(() => _model.Analyze(image), ct);
         var items = Frame(found, image.Width, image.Height, 0, null, item.Rotation);
         Save(item.Id, items);
     }
@@ -126,7 +126,7 @@ public sealed class PeopleAnalyzer
         {
             Frame = frame;
             Level = level;
-            Views = Task.Run(() => ViewsAround(RgbImage.Load(frame.Lens0, Lens360Size), RgbImage.Load(frame.Lens1, Lens360Size), model, level));
+            Views = BackgroundWork.Run(() => ViewsAround(RgbImage.Load(frame.Lens0, Lens360Size), RgbImage.Load(frame.Lens1, Lens360Size), model, level));
         }
 
         /// <summary>
@@ -136,7 +136,7 @@ public sealed class PeopleAnalyzer
         public Task<(RgbImage Lens0, RgbImage Lens1)> Close()
         {
             lock (_lock)
-                return _close ??= Task.Run(() => (RgbImage.Load(Frame.Lens0, LensZoomSize), RgbImage.Load(Frame.Lens1, LensZoomSize)));
+                return _close ??= BackgroundWork.Run(() => (RgbImage.Load(Frame.Lens0, LensZoomSize), RgbImage.Load(Frame.Lens1, LensZoomSize)));
         }
 
         /// <summary>Done with the frame's files, so they can be deleted. Never fails: whoever needed the result met its error.</summary>
@@ -270,9 +270,9 @@ public sealed class PeopleAnalyzer
                     moment = next!;
                     next = k + 1 < frames.Count ? Ready(k + 1) : null;
                     var views = await moment.Views;
-                    var found = await Task.Run(() => Analyze360(views, includeWeak: true), ct);
+                    var found = await BackgroundWork.Run(() => Analyze360(views, includeWeak: true), ct);
                     var here = moment;
-                    found = await Task.Run(() => LookCloser(found, followed, here, model), ct);
+                    found = await BackgroundWork.Run(() => LookCloser(found, followed, here, model), ct);
                     // Somebody is followed: the next closer look likely wants the lenses at full detail. Not when the
                     // model runs on the processor: it uses the cores itself, and they may be read for nothing.
                     if (followed.Count > 0 && _model.Device != "CPU") next?.Close();
@@ -282,7 +282,7 @@ public sealed class PeopleAnalyzer
             else
             {
                 var frames = await FFmpeg.ExtractFramesAsync(source, interval, 90, dir, FrameSize, ct, keyframesOnly: false, rotation: video.Rotation);
-                Task<RgbImage> Read(int k) => Task.Run(() => RgbImage.Load(frames[k], FrameSize));
+                Task<RgbImage> Read(int k) => BackgroundWork.Run(() => RgbImage.Load(frames[k], FrameSize));
                 reading = frames.Length > 0 ? Read(0) : null;
                 for (var k = 0; k < frames.Length; k++)
                 {
@@ -290,7 +290,7 @@ public sealed class PeopleAnalyzer
                     var image = await reading!;
                     reading = k + 1 < frames.Length ? Read(k + 1) : null;
                     var n = int.Parse(Path.GetFileNameWithoutExtension(frames[k]), CultureInfo.InvariantCulture) - 1;
-                    var found = await Task.Run(() => _model.Analyze(image, includeWeak: true), ct);
+                    var found = await BackgroundWork.Run(() => _model.Analyze(image, includeWeak: true), ct);
                     perFrame.Add(((int)(n * interval * 1000), image.Width, image.Height, found));
                 }
             }

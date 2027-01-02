@@ -258,6 +258,9 @@ public partial class PlayerView : UserControl
 
     private static readonly Avalonia.Media.Color KnownColor = Avalonia.Media.Color.FromRgb(0x34, 0xD3, 0x99);
     private static readonly Avalonia.Media.Color UnknownColor = Avalonia.Media.Color.FromRgb(0xF5, 0x9E, 0x0B);
+    // The same two brushes for every box and every picture of a video (a new one each time made each box draw anew).
+    private static readonly Avalonia.Media.IBrush KnownBrush = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(KnownColor);
+    private static readonly Avalonia.Media.IBrush UnknownBrush = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(UnknownColor);
 
     /// <summary>
     /// A box around each person with the name above it (inside only at the top edge of the picture), so a long
@@ -292,7 +295,7 @@ public partial class PlayerView : UserControl
                 PeopleLayer.Children.Add(drawn.Frame);
                 PeopleLayer.Children.Add(drawn.Label);
             }
-            var brush = new Avalonia.Media.SolidColorBrush(box.Known ? KnownColor : UnknownColor);
+            var brush = box.Known ? KnownBrush : UnknownBrush;
             var (frame, label, text, tick) = drawn;
             frame.Width = box.W;
             frame.Height = box.H;

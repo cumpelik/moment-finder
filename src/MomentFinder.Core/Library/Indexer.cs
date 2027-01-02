@@ -253,6 +253,8 @@ public sealed class Indexer : IDisposable
 
     private async Task LoopAsync(CancellationToken ct)
     {
+        // Nobody waits for any of this: its heavy pieces run below the window and the videos (see BackgroundWork).
+        BackgroundWork.Mark();
         // A cache left over the limit (by a version that trimmed only when idle) is trimmed now, not at the first
         // download: files fetched already are analyzed without one, and the disk stayed full.
         try { Cloud.MediaFiles.TrimCache(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -747,7 +749,7 @@ public sealed class Indexer : IDisposable
         {
             await arrived[photo.Id];
             var local = await Cloud.MediaFiles.LocalPathAsync(photo, ct);
-            var (lens0, lens1) = await Task.Run(() => Fisheye360.SplitSideBySide(RgbImage.Load(local, 2048)), ct);
+            var (lens0, lens1) = await BackgroundWork.Run(() => Fisheye360.SplitSideBySide(RgbImage.Load(local, 2048)), ct);
             await Embed360Async(photo, local, [(0, lens0, lens1)], model, index, ct);
             _repo.SetAnalysisVersion(photo.Id, AnalysisVersion);
             Report(new IndexerStatus(IndexerPhase.Analysis, "Learning what is in the pictures, for the search", ++done, (int)stats.Total, false, WorkStage.Search));
@@ -755,7 +757,7 @@ public sealed class Indexer : IDisposable
         var photos = batch.Where(i => !i.IsVideo && !Fisheye360.IsDualFisheye(i.FullPath)).ToList();
         if (photos.Count > 0)
         {
-            var vectors = await Task.Run(() => model.EmbedImages(photos.Select(p => _paths.ThumbPath(p.Id)).ToList()), ct);
+            var vectors = await BackgroundWork.Run(() => model.EmbedImages(photos.Select(p => _paths.ThumbPath(p.Id)).ToList()), ct);
             for (var i = 0; i < photos.Count; i++)
             {
                 index.Put(photos[i].Id, [new VectorRow(photos[i].Id, 0, vectors[i])]);
@@ -878,7 +880,7 @@ public sealed class Indexer : IDisposable
     private async Task MatchPeopleAsync(CancellationToken ct)
     {
         void Say(string step) => Report(new IndexerStatus(IndexerPhase.People, "Who is who: " + char.ToLowerInvariant(step[0]) + step[1..], 0, 0, false, WorkStage.Matching));
-        await Task.Run(() => _identity!.Recompute(Say), ct);
+        await BackgroundWork.Run(() => _identity!.Recompute(Say), ct);
         _lastIdentity = DateTime.UtcNow;
     }
 
@@ -923,7 +925,7 @@ public sealed class Indexer : IDisposable
         {
             var files = new List<(int TimeMs, string Path)>();
             foreach (var (time, lens0, lens1) in moments)
-                foreach (var (yaw, view) in await Task.Run(() => Fisheye360.ViewsAround(lens0, lens1, 4, 320, 320, 100, Fisheye360.ModelOf(local),
+                foreach (var (yaw, view) in await BackgroundWork.Run(() => Fisheye360.ViewsAround(lens0, lens1, 4, 320, 320, 100, Fisheye360.ModelOf(local),
                              item.IsVideo ? Fisheye360.LevelAt(local, time / 1000.0) : null).ToList(), ct))
                 {
                     var file = Path.Combine(dir, $"{time}_{(int)yaw}.jpg");
@@ -933,7 +935,7 @@ public sealed class Indexer : IDisposable
             var rows = new List<VectorRow>();
             foreach (var chunk in files.Chunk(8))
             {
-                var vectors = await Task.Run(() => model.EmbedImages(chunk.Select(c => c.Path).ToList()), ct);
+                var vectors = await BackgroundWork.Run(() => model.EmbedImages(chunk.Select(c => c.Path).ToList()), ct);
                 for (var i = 0; i < chunk.Length; i++) rows.Add(new VectorRow(item.Id, chunk[i].TimeMs, vectors[i]));
             }
             if (rows.Count > 0) index.Put(item.Id, rows);
@@ -957,7 +959,8 @@ public sealed class Indexer : IDisposable
                 var local = await Cloud.MediaFiles.LocalPathAsync(video, ct);
                 var dual = duration > 0 ? await FFmpeg.ExtractDualFramesAsync(local, interval, 60, dir, 512, ct) : [];
                 var moments = new List<(int, RgbImage, RgbImage)>();
-                foreach (var f in dual) moments.Add((f.TimeMs, RgbImage.Load(f.Lens0, 512), RgbImage.Load(f.Lens1, 512)));
+                foreach (var f in dual)
+                    moments.Add(await BackgroundWork.Run(() => (f.TimeMs, RgbImage.Load(f.Lens0, 512), RgbImage.Load(f.Lens1, 512)), ct));
                 await Embed360Async(video, local, moments, model, index, ct);
             }
             finally
@@ -976,13 +979,13 @@ public sealed class Indexer : IDisposable
                 // Unknown length or no keyframes found: the thumbnail stands for the video.
                 var thumb = _paths.ThumbPath(video.Id);
                 if (File.Exists(thumb))
-                    index.Put(video.Id, [new VectorRow(video.Id, 0, (await Task.Run(() => model.EmbedImages([thumb]), ct))[0])]);
+                    index.Put(video.Id, [new VectorRow(video.Id, 0, (await BackgroundWork.Run(() => model.EmbedImages([thumb]), ct))[0])]);
                 return;
             }
             var rows = new List<VectorRow>();
             foreach (var chunk in frames.Chunk(8))
             {
-                var vectors = await Task.Run(() => model.EmbedImages(chunk), ct);
+                var vectors = await BackgroundWork.Run(() => model.EmbedImages(chunk), ct);
                 for (var i = 0; i < chunk.Length; i++)
                 {
                     var n = int.Parse(Path.GetFileNameWithoutExtension(chunk[i])) - 1;

@@ -32,6 +32,9 @@ public sealed class ThumbnailLoader
     /// <summary>A video found by a search shows the matching frame (atMs), not its usual first-second frame.</summary>
     public async Task<Bitmap?> LoadAsync(MediaItem item, int atMs, CancellationToken ct)
     {
+        // The user looks at the tile: made at the usual speed, also when the call started from something the
+        // background work said.
+        BackgroundWork.Waited();
         await _gate.WaitAsync(ct);
         try
         {

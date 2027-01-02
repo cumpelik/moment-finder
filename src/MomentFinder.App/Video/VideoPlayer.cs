@@ -12,8 +12,10 @@ namespace MomentFinder.App.Video;
 /// libVLC decodes (any codec, hardware accelerated, with audio) and hands frames to a WriteableBitmap, so the
 /// video is an ordinary Avalonia image: overlays work, no native window, same code on Windows, Linux and macOS.
 /// Frames larger than MaxWidth x MaxHeight are scaled down by libVLC (4K would only cost copying).
-/// Commands (play, stop, pause, seek) run one after another on a background queue: libVLC may block for a
-/// while (stopping, switching videos) and the window must stay responsive.
+/// Commands (play, stop, pause, seek) run one after another on a thread of this player: libVLC may block for a
+/// while (stopping, switching videos) and the window must stay responsive. The window's thread never asks libVLC
+/// anything either: the time, the length and whether it plays are kept here as libVLC reports them (asking takes
+/// the lock that stopping a video holds, so every switch of videos froze the window for as long as the stop took).
 /// </summary>
 public sealed class VideoPlayer : IDisposable
 {
@@ -39,6 +41,8 @@ public sealed class VideoPlayer : IDisposable
     private int _shownWidth, _shownHeight;
     private bool _shapeKnown;
     private byte[] _latest = [];
+    /// <summary>The picture libVLC hands over is read into this one, which then becomes _latest (and the other way).</summary>
+    private byte[] _incoming = [];
     private bool _frameDirty;
     private bool _uiUpdatePosted;
     private VlcMedia? _media;
@@ -62,7 +66,11 @@ public sealed class VideoPlayer : IDisposable
     public event Action? Failed;
 
     private readonly object _queueLock = new();
-    private Task _queue = Task.CompletedTask;
+    /// <summary>
+    /// The commands, and the thread that runs them. A thread of its own, not the shared pool: with the pool busy
+    /// (the library being analyzed, people matched) a pause waited seconds for a free thread.
+    /// </summary>
+    private readonly System.Collections.Concurrent.BlockingCollection<Action> _commands = [];
     /// <summary>A video was asked to play and has not shown a frame yet.</summary>
     private volatile bool _starting;
     /// <summary>Which Play a frame belongs to: the last frames of the previous video are not the new one starting.</summary>
@@ -88,19 +96,105 @@ public sealed class VideoPlayer : IDisposable
     }
 
     /// <summary>Under _queueLock.</summary>
-    private void Enqueue(Action command)
+    private void Enqueue(Action command) => _commands.Add(command);
+
+    /// <summary>The player's thread: the commands in their order, and between them the video's time while one is open.</summary>
+    private void Work()
     {
-        _queue = _queue.ContinueWith(_ =>
+        while (!_commands.IsCompleted)
         {
-            try
+            if (_commands.TryTake(out var command, _open ? ClockEveryMs : Timeout.Infinite))
             {
-                command();
+                try
+                {
+                    command();
+                }
+                catch (Exception e) when (e is VLCException or ObjectDisposedException)
+                {
+                    // A command for a player that is going away.
+                }
             }
-            catch (Exception e) when (e is VLCException or ObjectDisposedException)
-            {
-                // A command for a player that is going away.
-            }
-        }, TaskScheduler.Default);
+            ReadClock();
+        }
+    }
+
+    private const int ClockEveryMs = 40;
+
+    /// <summary>A video was asked to play and not to stop since: its time is read.</summary>
+    private volatile bool _open;
+
+    private readonly object _clockLock = new();
+    /// <summary>The time libVLC reported last, and when it did (it reports a few times a second). Under _clockLock.</summary>
+    private long _timeMs;
+    private long _timeAt;
+    private long _lengthMs;
+    /// <summary>Plays, as the window knows it: what was asked last (pause, play on) until libVLC reports.</summary>
+    private volatile bool _playing;
+    /// <summary>Plays, as libVLC reported last: the video's time goes on between its reports.</summary>
+    private volatile bool _moving;
+
+    /// <summary>
+    /// On the player's thread. While the video plays, libVLC says its time itself (OnTime); paused it says nothing,
+    /// though a jump or a step by one frame moves the time.
+    /// </summary>
+    private void ReadClock()
+    {
+        // Not of a video that is on its way out while the next one waits in the queue.
+        if (_closed || !_open || _active != _requested) return;
+        try
+        {
+            var time = _player.Time;
+            var length = _player.Length;
+            if (_active != _requested) return;
+            OnTime(time);
+            if (length > 0) Volatile.Write(ref _lengthMs, length);
+        }
+        catch (Exception e) when (e is VLCException or ObjectDisposedException)
+        {
+            // Going away.
+        }
+    }
+
+    private void OnTime(long time)
+    {
+        lock (_clockLock)
+        {
+            if (time == _timeMs) return;
+            _timeMs = time;
+            _timeAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            // A report while the video stands says where it stands.
+            if (!_moving) _pausedAt = 0;
+        }
+    }
+
+    /// <summary>When libVLC said the video is paused (0: not just now). Under _clockLock.</summary>
+    private long _pausedAt;
+
+    /// <summary>
+    /// libVLC reports the pause when it is asked for; the pictures on their way still show, each at its time. Over
+    /// these, the clock goes on.
+    /// </summary>
+    private static readonly TimeSpan LastPictures = TimeSpan.FromMilliseconds(150);
+
+    private void OnPaused()
+    {
+        lock (_clockLock) _pausedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        _playing = _moving = false;
+    }
+
+    /// <summary>
+    /// The video's time now: the last report plus the time since, at the playing speed (libVLC reports a few times
+    /// a second, a picture comes every few hundredths). Exact says it is that; a picture that comes while the video
+    /// stands (after a jump, a step by one frame) has only the last report, which may be from before the jump.
+    /// </summary>
+    private (long TimeMs, bool Exact) ClockNow()
+    {
+        lock (_clockLock)
+        {
+            var moving = _moving || _pausedAt != 0 && System.Diagnostics.Stopwatch.GetElapsedTime(_pausedAt) < LastPictures;
+            if (!moving || _timeMs <= 0) return (_timeMs, false);
+            return (_timeMs + (long)Math.Min(1000, System.Diagnostics.Stopwatch.GetElapsedTime(_timeAt).TotalMilliseconds * _rate), true);
+        }
     }
 
     private static readonly Lazy<Task> Loading = new(() => Task.Run(() => IsAvailable(out _)));
@@ -146,12 +240,42 @@ public sealed class VideoPlayer : IDisposable
         _displayCb = OnDisplay;
         _player.SetVideoFormatCallbacks(_formatCb, _cleanupCb);
         _player.SetVideoCallbacks(_lockCb, null, _displayCb);
+        _player.TimeChanged += (_, e) =>
+        {
+            if (_active == _requested) OnTime(e.Time);
+        };
+        _player.LengthChanged += (_, e) =>
+        {
+            if (_active == _requested && e.Length > 0) Volatile.Write(ref _lengthMs, e.Length);
+        };
+        // Of the video asked for now: the one before it still reports (it stopped, it ended) while the next one
+        // is on its way in, and that would say of the new one that it stands.
+        _player.Playing += (_, _) =>
+        {
+            if (_active != _requested) return;
+            _moving = true;
+            // Not one that is to stand on its first picture: it plays only until that picture is there.
+            _playing = !_pauseOnFrame && !_standOnFirst;
+        };
+        _player.Paused += (_, _) =>
+        {
+            if (_active == _requested) OnPaused();
+        };
+        _player.Stopped += (_, _) =>
+        {
+            if (_active == _requested) _playing = _moving = false;
+        };
+        new Thread(Work) { IsBackground = true, Name = "MomentFinder video commands", Priority = ThreadPriority.AboveNormal }.Start();
         _player.EndReached += (_, _) =>
         {
+            // The end of a video left a moment ago is not the end of the one asked for now.
+            var of = _active;
+            if (of != _requested) return;
             _ended = true;
+            _playing = _moving = false;
             Dispatcher.UIThread.Post(() =>
             {
-                if (!_closed) Ended?.Invoke();
+                if (of == _requested && !_closed) Ended?.Invoke();
             });
         };
         _player.Buffering += (_, e) =>
@@ -164,6 +288,7 @@ public sealed class VideoPlayer : IDisposable
         _player.EncounteredError += (_, _) =>
         {
             var of = _active;
+            if (of == _requested) _playing = _moving = false;
             Dispatcher.UIThread.Post(() =>
             {
                 // Of the video asked for now, not of one left a moment ago.
@@ -177,12 +302,31 @@ public sealed class VideoPlayer : IDisposable
     /// <summary>Raw BGRA pixels of a new frame, on the UI thread; the array is reused, copy what is needed.</summary>
     public event Action<byte[], int, int>? RawFrame;
 
-    // Asked from the UI thread, as Dispose is: after it, libVLC is not asked any more.
-    public bool IsPlaying => !_closed && _player.IsPlaying;
+    // As libVLC reported them last (see the class): asking it from the window's thread may wait for a video to stop.
+    public bool IsPlaying => !_closed && _playing;
     /// <summary>Played to the end: libVLC reports no time any more.</summary>
     public bool IsEnded => _ended;
-    public long TimeMs => _closed ? 0 : _player.Time;
-    public long LengthMs => _closed ? 0 : _player.Length;
+    public long TimeMs
+    {
+        get
+        {
+            if (_closed) return 0;
+            lock (_clockLock) return _timeMs;
+        }
+    }
+    public long LengthMs => _closed ? 0 : Volatile.Read(ref _lengthMs);
+
+    /// <summary>
+    /// The video's time of the picture now in Frame (or handed to RawFrame), -1 before the first one. What is drawn
+    /// over the picture (who is who) belongs to this time, not to the time it is drawn at: with the computer busy
+    /// a picture shows late, or libVLC leaves pictures out, and a box placed by the clock ran ahead of its person.
+    /// It also holds for the picture a paused video stands on. On the UI thread.
+    /// </summary>
+    public long FrameTimeMs { get; private set; } = -1;
+    /// <summary>FrameTimeMs is the picture's own time (see ClockNow); otherwise TimeMs says more.</summary>
+    public bool FrameTimeExact { get; private set; }
+    private long _latestTimeMs;
+    private bool _latestExact;
 
     private volatile bool _streamed;
     private volatile bool _buffering;
@@ -211,6 +355,7 @@ public sealed class VideoPlayer : IDisposable
     {
         _standOnFirst = false;
         _standing = false;
+        _playing = true;
         Run(() =>
         {
             if (_silent)
@@ -254,6 +399,16 @@ public sealed class VideoPlayer : IDisposable
         _starting = true;
         _pauseOnFrame = false;
         var generation = ++_requested;
+        // Of the new video from here on: nothing known yet.
+        lock (_clockLock) (_timeMs, _pausedAt) = (0, 0);
+        Volatile.Write(ref _lengthMs, 0);
+        FrameTimeMs = -1;
+        FrameTimeExact = false;
+        // Plays from now, as the window sees it: while libVLC opened the video (a moment, seconds on a busy
+        // computer) the window showed "paused", and a press of space then meant "play", so the video went on.
+        _playing = !paused;
+        _moving = false;
+        _open = true;
         Run(() =>
         {
             // Stopped first: frames of the previous video still on their way would count as the new one starting
@@ -267,8 +422,19 @@ public sealed class VideoPlayer : IDisposable
         });
     }
 
-    public void TogglePause()
+    /// <summary>
+    /// Pause, or play on (a video that played to its end again from its start). It says what is wanted, it does not
+    /// flip: pressed twice because the first press seemed lost, a flip paused the video and played it on again.
+    /// </summary>
+    public void SetPaused(bool paused)
     {
+        if (paused)
+        {
+            Pause();
+            return;
+        }
+        _pauseOnFrame = false;
+        _playing = true;
         var media = _media;
         Run(() =>
         {
@@ -279,7 +445,7 @@ public sealed class VideoPlayer : IDisposable
             }
             else
             {
-                _player.Pause();
+                _player.SetPause(false);
             }
         });
     }
@@ -307,6 +473,7 @@ public sealed class VideoPlayer : IDisposable
     /// <summary>Pauses now, or on the first frame of a video that is just starting (not before, the picture would stay black).</summary>
     public void Pause()
     {
+        _playing = false;
         if (_starting) _pauseOnFrame = true;
         else Run(() => _player.SetPause(true));
     }
@@ -318,6 +485,7 @@ public sealed class VideoPlayer : IDisposable
             // After the end: open it again at that moment and stand there, like a seek on a paused video.
             Play(_path, Math.Max(0, ms));
             _pauseOnFrame = true;
+            _playing = false;
             return;
         }
         Run(() =>
@@ -326,12 +494,15 @@ public sealed class VideoPlayer : IDisposable
         });
     }
 
+    private int _volume = 100;
+
     public int Volume
     {
-        get => _closed ? 0 : _player.Volume;
+        get => _closed ? 0 : _volume;
         set
         {
-            if (!_closed) _player.Volume = Math.Clamp(value, 0, 100);
+            var volume = _volume = Math.Clamp(value, 0, 100);
+            Run(() => _player.Volume = volume);
         }
     }
 
@@ -353,6 +524,8 @@ public sealed class VideoPlayer : IDisposable
     {
         _starting = false;
         _pauseOnFrame = false;
+        _playing = false;
+        _open = false;
         Run(_player.Stop);
     }
 
@@ -378,6 +551,7 @@ public sealed class VideoPlayer : IDisposable
             _shapeKnown = false;
             _buffer = Marshal.AllocHGlobal(_width * _height * 4);
             _latest = new byte[_width * _height * 4];
+            _incoming = new byte[_width * _height * 4];
         }
         return 1;
     }
@@ -404,7 +578,13 @@ public sealed class VideoPlayer : IDisposable
             if (_buffer == IntPtr.Zero) return;
             // Standing on its first picture: libVLC hands the same picture again and again, nothing to copy.
             if (_standing && _active == _requested) return;
-            Marshal.Copy(_buffer, _latest, 0, _latest.Length);
+            Marshal.Copy(_buffer, _incoming, 0, _incoming.Length);
+            var (time, exact) = ClockNow();
+            // A video that stands (paused) is handed the picture it stands on again and again: nothing new to show,
+            // and the picture keeps the time it came with. Another picture while it stands is a jump or a step.
+            if (!exact && _frameOf == _active && _incoming.AsSpan().SequenceEqual(_latest)) return;
+            (_latest, _incoming) = (_incoming, _latest);
+            (_latestTimeMs, _latestExact) = (time, exact);
             if (_standOnFirst && _active == _requested)
             {
                 // From here, not from the window's thread: not a frame later than it has to be.
@@ -431,6 +611,7 @@ public sealed class VideoPlayer : IDisposable
             if (!_frameDirty || _width == 0) return;
             _frameDirty = false;
             frameOf = _frameOf;
+            if (frameOf == _requested) (FrameTimeMs, FrameTimeExact) = (_latestTimeMs, _latestExact);
             if (RawFrames)
                 RawFrame?.Invoke(_latest, _width, _height);
             else
@@ -523,6 +704,8 @@ public sealed class VideoPlayer : IDisposable
                 media?.Dispose();
                 _gain?.Dispose();
             });
+            // The player's thread ends after this last command.
+            _commands.CompleteAdding();
         }
     }
 }
