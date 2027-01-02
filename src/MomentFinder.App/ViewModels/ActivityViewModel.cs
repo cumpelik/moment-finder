@@ -95,6 +95,8 @@ public sealed partial class ActivityViewModel : ObservableObject
     private string _mirrorRunning = "";
     private string _syncSaid = "";
     private PendingWork? _pending;
+    /// <summary>Made by another computer already and in the cloud, not here yet.</summary>
+    private int _sharedLeft;
     private List<PendingFolder> _folders = [];
     private Dictionary<WorkStage, double?> _rates = [];
     private (bool Any, DateTimeOffset? NextFolders, DateTimeOffset? NextLibrary, string Attention) _backupPlan;
@@ -212,9 +214,10 @@ public sealed partial class ActivityViewModel : ObservableObject
         _readingCounts = true;
         try
         {
-            var (pending, folders, rates, plan, sync, history) = await Task.Run(() =>
+            var (pending, left, folders, rates, plan, sync, history) = await Task.Run(() =>
             {
                 var pending = _host.Repo.Pending(Indexer.AnalysisVersion, _host.Sync.Enabled ? _host.Db.Device.Id : null);
+                var left = _host.Sync.Enabled ? _host.Sync.Content.Left() : 0;
                 // Only while the list is open: it is shown nowhere else.
                 var folders = _watching ? _host.Repo.PendingFolders(Indexer.AnalysisVersion) : new List<PendingFolder>();
                 _prepared = _host.Prepared.States();
@@ -233,9 +236,10 @@ public sealed partial class ActivityViewModel : ObservableObject
                     : failed > 0 ? "A backup needs a look: click the orange cloud of the folder." : "";
                 var plan = (mirrors.Count > 0 || nextLibrary != null, nextFolders, nextLibrary, attention);
                 var history = _watching ? _host.Activity.Recent(200) : null;
-                return (pending, folders, rates, plan, shared, history);
+                return (pending, left, folders, rates, plan, shared, history);
             });
             _pending = pending;
+            _sharedLeft = left;
             _folders = folders;
             _rates = rates;
             _backupPlan = plan;
@@ -322,6 +326,7 @@ public sealed partial class ActivityViewModel : ObservableObject
         var current = _status.Phase == IndexerPhase.Idle ? WorkStage.None : _status.Stage;
         foreach (var row in new[] { _reading, _prepare, _thumbs, _search, _people, _matching, _videos360 })
             row.Paused = indexer.Paused || indexer.IsPaused(row.Stage);
+        _shared.Paused = indexer.Paused;
         _jobs.Paused = _host.Jobs.Paused;
         _backups.Paused = _host.Mirrors.Paused;
         _sync.Paused = _host.Sync.Paused;
@@ -358,6 +363,12 @@ public sealed partial class ActivityViewModel : ObservableObject
 
         var p = _pending;
         if (current == WorkStage.Shared) Running(_shared);
+        // Not gone from the list before all of it is here.
+        else if (_sharedLeft > 0)
+        {
+            var interrupted = _host.Sync.Content.Interrupted;
+            Waiting(_shared, $"{Items(_sharedLeft)} for it. " + (interrupted ? "The cloud did not answer; it is tried again every minute." : "It goes on by itself."), interrupted);
+        }
         foreach (var row in new[] { _reading, _prepare, _thumbs, _search, _people, _matching, _videos360 })
         {
             // Where its photos and videos are, also while it runs: a long step shows where it still has to go.

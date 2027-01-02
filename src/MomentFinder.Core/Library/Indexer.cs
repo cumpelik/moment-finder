@@ -276,14 +276,18 @@ public sealed class Indexer : IDisposable
                 {
                     bool held;
                     lock (_pausedSteps) held = _pausedSteps.Count > 0;
+                    var waits = _paused ? "" : StillWaits();
                     Report(new IndexerStatus(IndexerPhase.Idle,
                         _paused ? "Paused: press the button on the left to go on"
+                        : waits.Length > 0 ? waits + (held ? "; some of the work is paused" : "")
                         : held ? "Everything else is ready; some of the work is paused"
                         : "Everything is ready", 0, 0, _paused));
                     // Everything is analyzed: cloud files fetched for it may leave the cache.
                     Cloud.MediaFiles.TrimCache();
                     Proxy360.Trim();
-                    await _wake.WaitAsync(ct);
+                    // What another computer made is asked for again by itself, not only when something wakes this up.
+                    if (waits.Length > 0) await _wake.WaitAsync(AskAgain, ct);
+                    else await _wake.WaitAsync(ct);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -371,6 +375,26 @@ public sealed class Indexer : IDisposable
         var total = (int)_repo.Stats(AnalysisVersion).Total;
         Report(new IndexerStatus(IndexerPhase.Thumbnails, "Taking what the other computers of the library made already",
             Math.Max(0, total - left), total, false, WorkStage.Shared));
+    }
+
+    /// <summary>How many photos and videos still wait for what another computer made and put into the cloud (set by the host).</summary>
+    public Func<int>? SharedLeft { get; set; }
+
+    /// <summary>A little over the minute the taking waits after the storage did not answer.</summary>
+    public TimeSpan AskAgain { get; set; } = TimeSpan.FromSeconds(65);
+
+    /// <summary>
+    /// Nothing can be done here now, but the library is not complete: what comes from the other computers is not here
+    /// yet. Empty when nothing waits. "Everything is ready" was said with thousands of photos still without their people.
+    /// </summary>
+    private string StillWaits()
+    {
+        static string Items(long n) => n == 1 ? "1 photo or video" : $"{n:N0} photos and videos";
+        if (SharedLeft?.Invoke() is > 0 and var left)
+            return $"Not complete yet: what the other computers made of {Items(left)} could not be fetched now, it is tried again every minute";
+        if (SharedAs?.Invoke() is { } me && _repo.Pending(AnalysisVersion, me).PeopleFromAnother is > 0 and var people)
+            return $"Not complete yet: the people of {Items(people)} are still to come from another computer of the library";
+        return "";
     }
 
     /// <summary>

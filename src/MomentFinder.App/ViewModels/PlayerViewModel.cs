@@ -508,7 +508,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         _hidden = ShowPeople ? _main.People.HiddenPersonIds() : [];
         PeopleHint = !ShowPeople ? "" :
             stale ? "The people of this 360 video are being analyzed again. Open it later." :
-            _detections.Count == 0 ? "No people found here (or the analysis has not got here yet)." :
+            _detections.Count == 0 ? _main.People.NobodyText(Current.Item.Id) :
             IsVideo && IsRunning && !_main.BoxesWhilePlaying ? "Pause the video to see who is who." :
             // An answer is still being matched against the library: said on the photos opened meanwhile too.
             _lookingFor is { } asked ? LookingText(asked.Name) :

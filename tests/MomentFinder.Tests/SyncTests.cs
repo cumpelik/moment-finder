@@ -423,6 +423,88 @@ public class SyncTests
         }
     }
 
+    [Fact]
+    public async Task NotReadyIsNotCalledReady()
+    {
+        Assert.SkipUnless(Cloud.Rclone.IsAvailable, "rclone is not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var cloudDir = Path.Combine(Path.GetTempPath(), "momentfinder-shared-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(cloudDir);
+        try
+        {
+            using var a = new TestLibrary();
+            using var b = new TestLibrary();
+            var (syncA, syncB) = await OneFolderAsync(a, b, cloudDir, ct, "red", "blue");
+            FindPeople(a, Item(a, "red.jpg").Id);
+            syncA.Content.Claim([Item(a, "blue.jpg")]);
+            await syncA.RunAsync(ct);
+            await syncB.RunAsync(ct);
+            syncB.Content.RetryAfter = TimeSpan.FromMilliseconds(200);
+            using var indexer = new Indexer(b.Paths, b.Repo)
+            {
+                SharedContentBatch = syncB.Content.TakeAsync, SharedLeft = syncB.Content.Left, SharedAs = () => b.Db.Device.Id,
+                AskAgain = TimeSpan.FromMilliseconds(500),
+            };
+            async Task SaysAsync(string start)
+            {
+                for (var i = 0; i < 300 && !(indexer.Status.Phase == IndexerPhase.Idle && indexer.Status.Message.StartsWith(start, StringComparison.Ordinal)); i++) await Task.Delay(100, ct);
+                Assert.StartsWith(start, indexer.Status.Message);
+            }
+
+            // The cloud does not answer: what waits is said, and nothing is made up.
+            var access = Path.Combine(b.Paths.DataDir, "rclone.conf");
+            File.Move(access, access + ".away");
+            indexer.Start(scanNow: false);
+            await SaysAsync("Not complete yet: what the other computers made of 1 photo or video could not be fetched now");
+            Assert.True(syncB.Content.Interrupted);
+            // It answers again: fetched by itself. The other one is still being looked at on the first computer.
+            File.Move(access + ".away", access, true);
+            await SaysAsync("Not complete yet: the people of 1 photo or video are still to come from another computer");
+            Assert.Equal(3, new PeopleRepository(b.Db).DetectionsOfMedia(Item(b, "red.jpg").Id).Count);
+            // All of it is here: only now it is ready.
+            FindPeople(a, Item(a, "blue.jpg").Id);
+            await syncA.RunAsync(ct);
+            await syncB.RunAsync(ct);
+            await SaysAsync("Everything is ready");
+            Assert.Equal(3, new PeopleRepository(b.Db).DetectionsOfMedia(Item(b, "blue.jpg").Id).Count);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(cloudDir, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task TheExchangeGoesOnAfterAnyTrouble()
+    {
+        Assert.SkipUnless(Cloud.Rclone.IsAvailable, "rclone is not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var cloudDir = Path.Combine(Path.GetTempPath(), "momentfinder-shared-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(cloudDir);
+        try
+        {
+            using var a = new TestLibrary();
+            using var sync = await SharedAsync(a, cloudDir, ct);
+            // The library itself does not answer (not the cloud): said, and tried again.
+            using (var c = a.Db.Open()) c.Execute("ALTER TABLE outbox RENAME TO outbox_away");
+            sync.Start();
+            for (var i = 0; i < 100 && sync.LastError == null; i++) await Task.Delay(100, ct);
+            Assert.Contains("outbox", sync.LastError);
+            using (var c = a.Db.Open()) c.Execute("ALTER TABLE outbox_away RENAME TO outbox");
+            var before = sync.LastSync;
+            sync.Wake();
+            for (var i = 0; i < 300 && (sync.LastError != null || sync.LastSync == before); i++) await Task.Delay(100, ct);
+            Assert.Null(sync.LastError);
+            Assert.NotEqual(before, sync.LastSync);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(cloudDir, true); } catch (IOException) { }
+        }
+    }
+
     /// <summary>What an analysis of a video finds: two people, one with a face, each with a small picture and a path.</summary>
     private static List<long> FindPeople(TestLibrary lib, long mediaId)
     {

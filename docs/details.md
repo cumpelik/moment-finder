@@ -286,7 +286,8 @@ said by the computer that puts them into the cloud, so every computer shows the 
 there, without downloading them. Thumbnails, search data and the people found in the pictures are made once, by one
 of the computers, and stored once (`.medialens/shared/content/`): the others take them from there. What one computer
 found or is looking for, no other looks for. Who is who, and every correction of it, is the same on all of them. A computer that was off for weeks catches up at its next start: What is going on says
-how far it is, new folders show as they come.
+how far it is, new folders show as they come. While something the other computers made is not here yet, it says "Not
+complete yet" and how many photos and videos wait, and tries again every minute; "Everything is ready" means all of it.
 
 A computer joins with the recovery string (or "Join the shared library" when it has the cloud already): it takes
 the newest summary of the library (`.medialens/shared/snapshot/`) and the changes since, and keeps its own folders

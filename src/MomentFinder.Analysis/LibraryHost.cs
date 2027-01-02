@@ -83,6 +83,7 @@ public sealed class LibraryHost : IDisposable
         Db.Facts.Recorded += Sync.Wake;
         Indexer.SharedContentBatch = Sync.Content.TakeAsync;
         Sync.Content.Coming = Indexer.SharedContentComing;
+        Indexer.SharedLeft = () => Sync.Enabled ? Sync.Content.Left() : 0;
         Sync.Content.PeopleTaken += Indexer.PeopleCame;
         Sync.Reachable += Indexer.Wake;
         Indexer.SharedAs = () => Sync.Enabled ? Db.Device.Id : null;

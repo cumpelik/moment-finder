@@ -72,7 +72,7 @@ public sealed class SharedContent
     /// How many photos still wait for a thumbnail or search data another computer made. Not counted: those that did
     /// not come (they are made here).
     /// </summary>
-    private int Left()
+    public int Left()
     {
         using var c = _db.Open();
         int Count(string field, string where) => c.ExecuteScalar<int>($"""
@@ -283,6 +283,9 @@ public sealed class SharedContent
 
     private static string PeopleName(Item i) => Name(i.QuickHash, i.Size, (i.Rotation == 0 ? "" : $"-r{i.Rotation}") + ".people");
 
+    /// <summary>How long a storage that did not answer is left alone.</summary>
+    public TimeSpan RetryAfter { get; set; } = TimeSpan.FromMinutes(1);
+
     private async Task<bool> TakePeopleAsync(string root, CancellationToken ct)
     {
         if (DateTime.UtcNow < _peopleAgainAt) return false;
@@ -308,7 +311,7 @@ public sealed class SharedContent
             catch (RcloneException)
             {
                 Interrupted = true;
-                _peopleAgainAt = DateTime.UtcNow.AddMinutes(1);
+                _peopleAgainAt = DateTime.UtcNow + RetryAfter;
             }
             var people = new PeopleRepository(_db);
             foreach (var i in items)

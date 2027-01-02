@@ -109,7 +109,16 @@ public sealed class LibrarySync : IDisposable
         {
             try
             {
-                if (!Paused && Enabled) await RunAsync(ct);
+                try
+                {
+                    if (!Paused && Enabled) await RunAsync(ct);
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    // Whatever went wrong, the next round is tried: an exchange that ended for good said nothing, and
+                    // the computer stood still with its last news until the next start.
+                    LastError = e.Message;
+                }
                 // A change made here wakes it; a little later, so a burst of clicks goes as one file.
                 if (await _wake.WaitAsync(TimeSpan.FromSeconds(60), ct)) await Task.Delay(TimeSpan.FromSeconds(5), ct);
             }
@@ -130,10 +139,12 @@ public sealed class LibrarySync : IDisposable
         {
             var root = Root(_cloud, cloud);
             await PushAsync(root, ct);
+            // The others' news first: what they have given already is not given (or looked for) here once more.
+            var taken = await PullAsync(root, ct);
+            _firstRound.TrySetResult();
             // What this computer computed for shared photos goes up; the facts saying so go out with the next changes.
             var given = await Content.GiveAsync(ct);
             if (given > 0) await PushAsync(root, ct);
-            var taken = await PullAsync(root, ct);
             if (DateTime.UtcNow - _deviceWritten > TimeSpan.FromMinutes(10))
             {
                 await WriteDeviceAsync(root, ct);
@@ -153,8 +164,9 @@ public sealed class LibrarySync : IDisposable
             StatusChanged?.Invoke(taken > 0 ? $"Took in {taken:N0} changes from the other computers" : "");
             if (taken > 0) Log?.Add(WorkStage.Sync, $"Took in {taken:N0} changes from the other computers", started, DateTimeOffset.UtcNow - started, taken);
         }
-        catch (Exception e) when (e is RcloneException or IOException or JsonException)
+        catch (Exception e) when (!ct.IsCancellationRequested)
         {
+            // Any trouble, also a library busy for long (the matching of a big one saves its names at once).
             var why = e.Message;
             bool say;
             if (Rclone.Unreachable(why))
